@@ -28,13 +28,6 @@
             <groupId>com.google.zxing</groupId>
             <artifactId>javase</artifactId>
             <scope>test</scope>
-            <exclusions>
-                <!-- Only used by ZXing's command-line tool -->
-                <exclusion>
-                    <groupId>org.jcommander</groupId>
-                    <artifactId>jcommander</artifactId>
-                </exclusion>
-            </exclusions>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

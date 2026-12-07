@@ -83,6 +83,13 @@
                 <groupId>com.google.zxing</groupId>
                 <artifactId>javase</artifactId>
                 <version>${zxing.version}</version>
+                <exclusions>
+                    <!-- Only used by ZXing's command-line tool -->
+                    <exclusion>
+                        <groupId>org.jcommander</groupId>
+                        <artifactId>jcommander</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
 
             <!-- Our own modules -->

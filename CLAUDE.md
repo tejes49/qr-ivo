@@ -145,7 +145,7 @@ upi://pay?pa=shop@okaxis&pn=Tejes%20Store&am=499.00&cu=INR&tn=Order%20123&tr=ORD
 |---|---|---|
 | `payeeVpa` | Not blank. Matches `^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$` | `Invalid UPI ID 'shop@': expected format name@bank` |
 | `payeeName` | Not blank, max 99 chars | `Payee name must not be blank` |
-| `amount` | If present: > 0, max 2 decimal places, ≤ `maxAmount` (if `maxAmount` is set) | `Amount must be greater than 0` |
+| `amount` | If present: > 0, max 2 decimal places, ≤ `maxAmount` (if `maxAmount` is set), and always ≤ `ABSOLUTE_MAX_AMOUNT` (99999999.99; stops absurd input like `1E+999999999` from using huge memory) | `Amount must be greater than 0` |
 | `note` | Max 50 chars (configurable) | `Note is 72 chars; max is 50` |
 | `transactionRef` | Max 35 chars, only letters/digits/`-`/`_` | |
 | `merchantCode` | Exactly 4 digits | |
@@ -229,9 +229,11 @@ String openLink = qrIvo.link(null, "Donation");
 
 - All query params are optional. `format` defaults to `png`, `size` defaults to `qr-ivo.qr.size`.
 - `size` above `qr-ivo.web.max-size` → `400 Bad Request` (stops someone asking for a 100000px image and crashing the server).
-- Validation errors → `400` with JSON `{"error":"...message..."}`.
+- Validation errors (bad amount, bad size/format, `QrIvoException`) → `400` with JSON `{"error":"...message...","errors":["...","..."]}`. All problems are reported together.
+- The `@ExceptionHandler` lives **inside** `QrIvoController` (never a global `@ControllerAdvice`), so qr-ivo never changes error handling for the rest of the user's app.
+- JSON is written by hand (no Jackson dependency), so the starter works the same on Spring Boot 3 (Jackson 2) and 4 (Jackson 3).
 - **There is no `pa` / payee param.** The payee always comes from config. (See Non-goals.)
-- Add header `Cache-Control: no-store` (each payment QR is different).
+- Add headers `Cache-Control: no-store` (each payment QR is different) and `X-Content-Type-Options: nosniff`, on success and error responses.
 
 ---
 
