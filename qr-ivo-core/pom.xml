@@ -14,18 +14,28 @@
     <name>qr-ivo-core</name>
     <description>Plain-Java UPI payment link builder and QR code generator (no Spring).</description>
 
-    <!-- Rule: core depends ONLY on ZXing. No Spring, no Jackson, no Lombok. -->
+    <!-- Rule: core depends ONLY on zxing:core at runtime. No Spring, no Jackson, no Lombok.
+         PNGs are written with plain JDK ImageIO. -->
     <dependencies>
         <dependency>
             <groupId>com.google.zxing</groupId>
             <artifactId>core</artifactId>
         </dependency>
+
+        <!-- Test -->
+        <!-- javase: only for decoding QR images back in the scan-back tests -->
         <dependency>
             <groupId>com.google.zxing</groupId>
             <artifactId>javase</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <!-- Only used by ZXing's command-line tool -->
+                <exclusion>
+                    <groupId>org.jcommander</groupId>
+                    <artifactId>jcommander</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
-
-        <!-- Test -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
