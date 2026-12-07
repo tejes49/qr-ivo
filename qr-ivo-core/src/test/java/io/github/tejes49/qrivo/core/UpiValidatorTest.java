@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -157,6 +158,30 @@ class UpiValidatorTest {
         @Test
         void noMaxAmountByDefault() {
             assertThat(valid().amount(new BigDecimal("99999999")).build()).isNotNull();
+        }
+
+        @Test
+        void absoluteMaxAmountAlwaysApplies() {
+            assertThat(valid().amount(new BigDecimal("99999999.99")).build()).isNotNull();
+            assertThat(failure(valid().amount(new BigDecimal("100000000"))).getErrors())
+                    .containsExactly("Amount 100000000 is too large; max is 99999999.99");
+            // even when a configured max-amount is higher
+            UpiValidator.Limits huge = UpiValidator.Limits.defaults().withMaxAmount(new BigDecimal("1E+12"));
+            assertThat(failure(valid().amount(new BigDecimal("1E+10")).limits(huge)).getErrors())
+                    .containsExactly("Amount 10000000000 is too large; max is 99999999.99");
+        }
+
+        @Test
+        @Timeout(5)
+        void absurdExponentsAreRejectedQuicklyWithShortMessages() {
+            assertThat(failure(valid().amount(new BigDecimal("1E+999999999"))).getErrors())
+                    .containsExactly("Amount 1E+999999999 is too large; max is 99999999.99");
+            assertThat(failure(valid().amount(new BigDecimal("-1E+999999999"))).getErrors())
+                    .containsExactly("Amount must be greater than 0, but was -1E+999999999");
+            assertThat(failure(valid().amount(new BigDecimal("1E-999999999"))).getErrors())
+                    .containsExactly("Amount 1E-999999999 has 999999999 decimal places; max is 2 (paise)");
+            assertThatThrownBy(() -> new UpiPayment("shop@okaxis", "S", new BigDecimal("9E+999999999"),
+                    null, null, null)).isInstanceOf(QrIvoException.class);
         }
     }
 

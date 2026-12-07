@@ -33,6 +33,13 @@ public final class UpiValidator {
     /** Maximum number of decimal places in an amount (paise). */
     public static final int MAX_AMOUNT_DECIMALS = 2;
 
+    /**
+     * Hard upper limit for any amount, whatever {@link Limits#maxAmount()} says: just under
+     * ₹10 crore, far above any real UPI limit. It only exists to reject absurd input such as
+     * {@code 1E+999999999}, which would otherwise take gigabytes of memory to format.
+     */
+    public static final BigDecimal ABSOLUTE_MAX_AMOUNT = new BigDecimal("99999999.99");
+
     private static final Pattern REF_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
     private static final Pattern MERCHANT_CODE_PATTERN = Pattern.compile("^[0-9]{4}$");
 
@@ -55,7 +62,7 @@ public final class UpiValidator {
         public Limits {
             List<String> errors = new ArrayList<>();
             if (maxAmount != null && maxAmount.signum() <= 0) {
-                errors.add("Max amount must be greater than 0, but was " + maxAmount.toPlainString());
+                errors.add("Max amount must be greater than 0, but was " + display(maxAmount));
             }
             if (noteMaxLength < 1) {
                 errors.add("Note max length must be at least 1, but was " + noteMaxLength);
@@ -213,18 +220,31 @@ public final class UpiValidator {
             return; // allowed: the customer types the amount in their UPI app
         }
         if (amount.signum() <= 0) {
-            errors.add("Amount must be greater than 0, but was " + amount.toPlainString());
+            errors.add("Amount must be greater than 0, but was " + display(amount));
             return;
         }
         int decimals = Math.max(0, amount.stripTrailingZeros().scale());
         if (decimals > MAX_AMOUNT_DECIMALS) {
-            errors.add("Amount " + amount.toPlainString() + " has " + decimals
+            errors.add("Amount " + display(amount) + " has " + decimals
                     + " decimal places; max is " + MAX_AMOUNT_DECIMALS + " (paise)");
         }
-        if (maxAmount != null && amount.compareTo(maxAmount) > 0) {
-            errors.add("Amount " + amount.toPlainString() + " is more than the maximum allowed "
-                    + maxAmount.toPlainString());
+        // compareTo is cheap even for values like 1E+999999999 (it compares exponents first).
+        if (amount.compareTo(ABSOLUTE_MAX_AMOUNT) > 0) {
+            errors.add("Amount " + display(amount) + " is too large; max is "
+                    + ABSOLUTE_MAX_AMOUNT.toPlainString());
+        } else if (maxAmount != null && amount.compareTo(maxAmount) > 0) {
+            errors.add("Amount " + display(amount) + " is more than the maximum allowed "
+                    + display(maxAmount));
         }
+    }
+
+    /**
+     * Plain digits for normal numbers; scientific notation for extreme ones, so that
+     * {@code 1E+999999999} never expands into a billion-character string.
+     */
+    private static String display(BigDecimal value) {
+        int scale = value.scale();
+        return scale >= -20 && scale <= 20 ? value.toPlainString() : value.toString();
     }
 
     private static void checkNote(String note, int maxLength, List<String> errors) {
