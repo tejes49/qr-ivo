@@ -1,0 +1,379 @@
+# CLAUDE.md — qr-ivo
+
+> Project guide for Claude Code. Read this whole file before writing any code.
+> Build **one phase at a time**. Finish a phase, make its tests pass, commit, and only then start the next phase.
+
+---
+
+## 1. What is qr-ivo?
+
+**qr-ivo** is a small Java library that lets any Spring Boot app create **UPI payment links and QR codes** with almost no code.
+
+- The developer puts their UPI ID and name in `application.yml`.
+- qr-ivo gives them a ready Java bean (`QrIvo`) and a ready endpoint (`/qr-ivo/qr`).
+- The customer scans the QR with **any** UPI app (GPay, PhonePe, Paytm, BHIM, bank apps), sees the amount already filled in, and pays.
+
+One-line pitch for the README:
+> *qr-ivo: UPI payment QR codes and pay links for Spring Boot, in two lines of config.*
+
+### Maven coordinates
+
+| Module | Coordinates | Published? |
+|---|---|---|
+| Core (plain Java, no Spring) | `io.github.tejes49:qr-ivo-core` | Yes |
+| Spring Boot starter | `io.github.tejes49:qr-ivo-spring-boot-starter` | Yes |
+| Sample app | `qr-ivo-sample` | **No** (demo only) |
+
+- GitHub repo: `tejes49/qr-ivo`
+- Base Java package: `io.github.tejes49.qrivo` (Java packages can't contain `-`, so it's `qrivo` here)
+- Config prefix: `qr-ivo`
+- License: Apache-2.0
+- The `io.github.tejes49` namespace is already verified on Maven Central (used for kafka-dpdp).
+
+---
+
+## 2. Scope
+
+### What qr-ivo DOES (version 0.1.0)
+1. Builds a correct `upi://pay?...` link from payee + amount + note.
+2. Validates input (UPI ID format, amount, lengths) and gives clear error messages.
+3. Turns the link into a QR image: **PNG** and **SVG**.
+4. Spring Boot auto-configuration: reads `qr-ivo.*` properties and creates the `QrIvo` bean automatically.
+5. A ready REST endpoint: `GET /qr-ivo/qr` (image) and `GET /qr-ivo/link` (JSON).
+
+### What qr-ivo does NOT do (non-goals — never add these)
+- ❌ It does **not** receive money, move money, or talk to any bank or payment gateway.
+- ❌ It does **not** confirm whether a payment succeeded. (That needs a gateway like Razorpay or Cashfree. Say this clearly in the README.)
+- ❌ No API keys, no sign-up, no network calls. qr-ivo works fully offline.
+- ❌ No database, no storing payments.
+- ❌ The web endpoint must **never** accept a payee UPI ID from the request. The payee always comes from config. (Otherwise anyone could use your server to make QR codes for a scammer's UPI ID.)
+
+---
+
+## 3. Tech stack
+
+| Thing | Choice | Why |
+|---|---|---|
+| Java | **17** (baseline) | Spring Boot 3 and 4 both need 17+ |
+| Spring Boot | Build against **3.5.x**, CI also tests on **4.x** | Most companies are still on 3.x |
+| QR library | **ZXing** `core` + `javase` | Standard, Apache-2.0, small |
+| Build | **Maven** (multi-module) | Same as kafka-dpdp |
+| Tests | JUnit 5, AssertJ, Spring Boot Test | |
+| CI | GitHub Actions | Build + test on every push |
+
+Before starting, check Maven Central for the latest patch versions of Spring Boot 3.5.x and ZXing and use those.
+
+**Dependency rules:**
+- `qr-ivo-core` depends **only** on ZXing. No Spring, no Jackson, no Lombok.
+- `qr-ivo-spring-boot-starter` depends on `qr-ivo-core`, `spring-boot-autoconfigure`, and `spring-boot-configuration-processor` (optional). `spring-web` must be **optional** so the library still works in non-web apps.
+
+---
+
+## 4. Project structure
+
+```
+qr-ivo/
+├── CLAUDE.md
+├── README.md
+├── LICENSE
+├── pom.xml                         ← parent POM (packaging = pom)
+├── .github/workflows/ci.yml
+│
+├── qr-ivo-core/
+│   ├── pom.xml
+│   └── src/
+│       ├── main/java/io/github/tejes49/qrivo/core/
+│       │   ├── UpiPayment.java          ← the payment data (immutable, builder)
+│       │   ├── UpiValidator.java        ← all validation rules
+│       │   ├── UpiLinkBuilder.java      ← builds the upi://pay link
+│       │   ├── UpiQrGenerator.java      ← link → PNG / SVG
+│       │   ├── QrOptions.java           ← size, margin, error-correction
+│       │   └── QrIvoException.java      ← one clear exception type
+│       └── test/java/io/github/tejes49/qrivo/core/
+│           ├── UpiValidatorTest.java
+│           ├── UpiLinkBuilderTest.java
+│           └── UpiQrGeneratorTest.java  ← includes QR "scan back" tests
+│
+├── qr-ivo-spring-boot-starter/
+│   ├── pom.xml
+│   └── src/
+│       ├── main/java/io/github/tejes49/qrivo/spring/
+│       │   ├── QrIvoProperties.java         ← reads qr-ivo.* config
+│       │   ├── QrIvo.java                   ← the main bean developers use
+│       │   ├── QrIvoAutoConfiguration.java  ← creates beans automatically
+│       │   ├── QrIvoWebAutoConfiguration.java
+│       │   └── web/QrIvoController.java     ← /qr-ivo/qr and /qr-ivo/link
+│       ├── main/resources/META-INF/spring/
+│       │   └── org.springframework.boot.autoconfigure.AutoConfiguration.imports
+│       └── test/java/io/github/tejes49/qrivo/spring/
+│           ├── QrIvoAutoConfigurationTest.java
+│           └── QrIvoControllerTest.java
+│
+└── qr-ivo-sample/                    ← small demo app, NOT published
+    ├── pom.xml
+    └── src/main/...
+```
+
+---
+
+## 5. How the UPI link works (the rules)
+
+A UPI link looks like this:
+
+```
+upi://pay?pa=shop@okaxis&pn=Tejes%20Store&am=499.00&cu=INR&tn=Order%20123&tr=ORD123
+```
+
+| Param | Meaning | Required? | Java field |
+|---|---|---|---|
+| `pa` | Payee UPI ID (VPA) | **Yes** | `payeeVpa` |
+| `pn` | Payee name | **Yes** | `payeeName` |
+| `am` | Amount in rupees | No (if missing, the customer types the amount) | `amount` |
+| `cu` | Currency — always `INR` | Always added | — |
+| `tn` | Transaction note (shown to the payer) | No | `note` |
+| `tr` | Transaction reference (e.g. your order ID) | No | `transactionRef` |
+| `mc` | Merchant category code (4 digits) | No (only for merchant accounts) | `merchantCode` |
+
+### Link-building rules
+1. Always put the params in this order: `pa`, `pn`, `mc`, `tr`, `tn`, `am`, `cu`. Skip any that are empty. (A fixed order makes tests easy.)
+2. **Encoding:** encode values with `URLEncoder.encode(value, UTF_8)`, then replace `+` with `%20`. UPI apps expect `%20` for spaces, **not** `+`.
+3. **Do not** encode the `@` in the UPI ID. Keep `pa=shop@okaxis` readable (most apps accept both, but readable is safer and matches common QR codes). Write a test for this.
+4. **Amount:** use `BigDecimal` only (never `double`). Always print 2 decimal places: `499` → `499.00`. Use `toPlainString()` so it never prints `1E+3`.
+
+### Validation rules (`UpiValidator`)
+| Field | Rule | Error message example |
+|---|---|---|
+| `payeeVpa` | Not blank. Matches `^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$` | `Invalid UPI ID 'shop@': expected format name@bank` |
+| `payeeName` | Not blank, max 99 chars | `Payee name must not be blank` |
+| `amount` | If present: > 0, max 2 decimal places, ≤ `maxAmount` (if `maxAmount` is set) | `Amount must be greater than 0` |
+| `note` | Max 50 chars (configurable) | `Note is 72 chars; max is 50` |
+| `transactionRef` | Max 35 chars, only letters/digits/`-`/`_` | |
+| `merchantCode` | Exactly 4 digits | |
+
+> ⚠️ **Verify the limits** (note length, name length, ref length) against NPCI's UPI linking spec and real apps before release. Keep them as constants in one place so they're easy to change. If unsure, be lenient rather than strict: a wrongly rejected payment is worse than a long note that gets cut off.
+
+- Throw **one** exception type: `QrIvoException` (extends `IllegalArgumentException`) with a clear, human-readable message.
+- Collect **all** errors and report them together, not just the first one.
+
+---
+
+## 6. Public API design
+
+### 6.1 Core (plain Java, works without Spring)
+
+```java
+UpiPayment payment = UpiPayment.builder()
+        .payeeVpa("shop@okaxis")
+        .payeeName("Tejes Store")
+        .amount(new BigDecimal("499"))
+        .note("Order 123")
+        .transactionRef("ORD123")
+        .build();                       // validates here, throws QrIvoException
+
+String link = UpiLinkBuilder.build(payment);
+// upi://pay?pa=shop@okaxis&pn=Tejes%20Store&tr=ORD123&tn=Order%20123&am=499.00&cu=INR
+
+byte[] png = UpiQrGenerator.png(link, QrOptions.defaults());   // 300x300
+String svg = UpiQrGenerator.svg(link, QrOptions.ofSize(500));
+```
+
+- `UpiPayment` is an immutable `record` with a builder. `build()` calls `UpiValidator`.
+- `QrOptions` defaults: size `300`, margin `2`, error correction `M`. Size must be between `100` and `1000`.
+- **SVG:** build it by hand from ZXing's `BitMatrix` (one `<rect>` per dark module, or one `<path>`). Don't add another library for this.
+
+### 6.2 Spring Boot (what most users will use)
+
+`application.yml`:
+```yaml
+qr-ivo:
+  payee-vpa: shop@okaxis        # required
+  payee-name: Tejes Store       # required
+  merchant-code:                # optional, 4 digits
+  max-amount:                   # optional, e.g. 100000.00
+  note-max-length: 50           # optional
+  qr:
+    size: 300
+    margin: 2
+  web:
+    enabled: true               # turn off the /qr-ivo endpoints
+    base-path: /qr-ivo
+    max-size: 1000              # biggest QR the endpoint will make
+```
+
+The `QrIvo` bean:
+```java
+@Autowired QrIvo qrIvo;
+
+String link = qrIvo.link(new BigDecimal("499"), "Order 123");
+byte[] png  = qrIvo.qrPng(new BigDecimal("499"), "Order 123");
+String svg  = qrIvo.qrSvg(new BigDecimal("499"), "Order 123");
+
+// Full control (payee is pre-filled from config):
+UpiPayment p = qrIvo.payment()
+        .amount(new BigDecimal("499"))
+        .transactionRef("ORD123")
+        .build();
+byte[] png2 = qrIvo.qrPng(p);
+
+// No amount: the customer types it in their app
+String openLink = qrIvo.link(null, "Donation");
+```
+
+### 6.3 REST endpoints (only if `spring-web` is on the classpath)
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/qr-ivo/qr?amount=499&note=Order123&ref=ORD123&format=png&size=300` | `image/png` or `image/svg+xml` |
+| GET | `/qr-ivo/link?amount=499&note=Order123&ref=ORD123` | `{"link":"upi://pay?..."}` |
+
+- All query params are optional. `format` defaults to `png`, `size` defaults to `qr-ivo.qr.size`.
+- `size` above `qr-ivo.web.max-size` → `400 Bad Request` (stops someone asking for a 100000px image and crashing the server).
+- Validation errors → `400` with JSON `{"error":"...message..."}`.
+- **There is no `pa` / payee param.** The payee always comes from config. (See Non-goals.)
+- Add header `Cache-Control: no-store` (each payment QR is different).
+
+---
+
+## 7. Spring Boot auto-configuration rules
+
+- `QrIvoAutoConfiguration`:
+  - `@AutoConfiguration`
+  - `@ConditionalOnClass(UpiLinkBuilder.class)`
+  - `@ConditionalOnProperty(prefix = "qr-ivo", name = "payee-vpa")`: if the user hasn't set a UPI ID, qr-ivo stays silent and creates nothing.
+  - `@EnableConfigurationProperties(QrIvoProperties.class)`
+  - The `QrIvo` bean is `@ConditionalOnMissingBean` so users can replace it.
+- `QrIvoWebAutoConfiguration`:
+  - `@ConditionalOnWebApplication(type = SERVLET)`
+  - `@ConditionalOnProperty(prefix = "qr-ivo.web", name = "enabled", matchIfMissing = true)`
+- `QrIvoProperties` is `@Validated` so a bad UPI ID in config **fails at startup** with a clear message, not later at runtime.
+- Register both classes in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
+- Add `spring-boot-configuration-processor` (optional) so IntelliJ / VS Code auto-complete `qr-ivo.*` in application.yml.
+
+---
+
+## 8. Build phases (do them in order)
+
+### Phase 0: Project setup
+- [ ] Create the folder structure from section 4.
+- [ ] Parent `pom.xml`: groupId, version `0.1.0-SNAPSHOT`, Java 17, `dependencyManagement` (Spring Boot BOM, ZXing), modules.
+- [ ] Fill in POM metadata Maven Central needs: `name`, `description`, `url`, `licenses`, `developers`, `scm`.
+- [ ] `.gitignore`, `LICENSE` (Apache-2.0), empty `README.md`.
+- [ ] `.github/workflows/ci.yml`: run `mvn -B verify` on Java 17 and 21.
+- ✅ **Done when:** `mvn clean verify` passes with no code yet.
+
+### Phase 1: Core model + validation
+- [ ] `QrIvoException`
+- [ ] `UpiPayment` record + builder
+- [ ] `UpiValidator` with every rule from section 5
+- [ ] Tests: valid payment, each invalid field, multiple errors reported together, amount `0`, `-1`, `10.999`, `null` (allowed).
+- ✅ **Done when:** all validation tests pass.
+
+### Phase 2: Link builder
+- [ ] `UpiLinkBuilder.build(UpiPayment)`
+- [ ] Tests:
+  - spaces become `%20` (not `+`)
+  - `&`, `#`, `=` in the note are encoded
+  - `@` in the UPI ID stays as `@`
+  - `499` → `am=499.00`; `1000` never prints as `1E+3`
+  - no amount → no `am=` param
+  - Tamil / Hindi characters in the name or note are encoded correctly (UTF-8)
+  - param order is always the same
+- ✅ **Done when:** all link tests pass.
+
+### Phase 3: QR generator
+- [ ] `QrOptions`, `UpiQrGenerator.png()` and `.svg()`
+- [ ] **Scan-back test (most important):** generate a PNG, read it back with ZXing's `MultiFormatReader`, and assert the decoded text equals the original link. Do this for several payments, including Unicode notes.
+- [ ] Test: SVG starts with `<svg` and has the right `width` / `height`.
+- [ ] Test: size outside 100–1000 → `QrIvoException`.
+- ✅ **Done when:** a generated QR decodes back to the exact link.
+
+### Phase 4: Spring Boot auto-configuration
+- [ ] `QrIvoProperties`, `QrIvo` bean, `QrIvoAutoConfiguration`, the `.imports` file
+- [ ] Tests with `ApplicationContextRunner`:
+  - no `qr-ivo.payee-vpa` → no `QrIvo` bean
+  - valid config → `QrIvo` bean exists and makes correct links
+  - invalid UPI ID in config → context fails to start
+  - user-defined `QrIvo` bean → ours backs off
+- ✅ **Done when:** all auto-config tests pass.
+
+### Phase 5: Web endpoints
+- [ ] `QrIvoController`, `QrIvoWebAutoConfiguration`
+- [ ] Tests (`@WebMvcTest` or MockMvc):
+  - `/qr-ivo/qr` returns `image/png` and the image decodes to the right link
+  - `format=svg` returns `image/svg+xml`
+  - bad amount → `400` with JSON error
+  - `size=5000` → `400`
+  - `qr-ivo.web.enabled=false` → endpoints don't exist
+  - a request with a `pa` param is ignored (payee still from config)
+- ✅ **Done when:** all web tests pass.
+
+### Phase 6: Sample app + README
+- [ ] `qr-ivo-sample`: a tiny Spring Boot app with one HTML page showing a QR for ₹1 and a "Pay with UPI" button (link).
+- [ ] **Real-phone test:** scan the sample QR with GPay and PhonePe, pay **₹1 to your own UPI ID**, and confirm the amount and note show correctly. Also test the "Pay" button on an Android phone.
+- [ ] README (see section 10).
+- ✅ **Done when:** a real ₹1 payment works from the sample app.
+
+### Phase 7: Publish 0.1.0
+- [ ] Add a `release` profile: `maven-source-plugin`, `maven-javadoc-plugin`, `maven-gpg-plugin`, `central-publishing-maven-plugin` (same setup as kafka-dpdp).
+- [ ] Skip publishing for `qr-ivo-sample` (`<maven.deploy.skip>true</maven.deploy.skip>` and skip in the central plugin).
+- [ ] Set version to `0.1.0`, tag `v0.1.0`, run `mvn -P release clean deploy`.
+- [ ] Check both artifacts appear on central.sonatype.com.
+- [ ] Test in a brand-new Spring Boot project that only adds the dependency from Maven Central.
+- [ ] Set version to `0.2.0-SNAPSHOT`.
+- ✅ **Done when:** a fresh project can use `io.github.tejes49:qr-ivo-spring-boot-starter:0.1.0`.
+
+---
+
+## 9. Coding rules
+
+- Money is **always** `BigDecimal`. Never `double` or `float`.
+- Core classes are `final` with private constructors where they're just static helpers.
+- No Lombok. Records and plain Java only.
+- Every public class and method gets a short Javadoc (the release build fails without it).
+- Error messages must tell the user **what was wrong and what's expected**.
+- Never log the full payment link at `INFO` level; use `DEBUG`.
+- Keep `qr-ivo-core` free of Spring. If you're about to import `org.springframework` in core, stop.
+- Each phase = its own git commit (or a few small ones) with a clear message, e.g. `feat(core): add UPI link builder`.
+
+### Useful commands
+```bash
+mvn clean verify                         # build + all tests
+mvn -pl qr-ivo-core test                  # only core tests
+mvn -pl qr-ivo-sample spring-boot:run     # run the demo app
+mvn -P release clean deploy              # publish (Phase 7 only)
+```
+
+---
+
+## 10. README outline
+
+1. **Title + one-line pitch** + Maven Central badge
+2. **What it does:** 3 bullets + a QR screenshot
+3. **Quick start:** dependency, 2 lines of YAML, `qrIvo.qrPng(...)`
+4. **REST endpoints:** table + example `<img src="/qr-ivo/qr?amount=499">`
+5. **Plain Java usage** (without Spring)
+6. **All configuration options:** table
+7. **Important limits:**
+   - qr-ivo does **not** confirm payments; use a payment gateway for that.
+   - Use a **merchant** UPI ID for business use; some apps limit or warn on link payments to personal UPI IDs.
+   - Works with any UPI app.
+8. **Roadmap**
+9. **License**
+
+---
+
+## 11. Roadmap (after 0.1.0, don't build these now)
+
+- **0.2.0:** logo in the middle of the QR, custom colours, Base64 data-URL helper (`data:image/png;base64,...`)
+- **0.3.0:** Thymeleaf helper so templates can do `<img th:src="${#qrivo.qr(499)}">`
+- **0.4.0:** optional app-specific links (GPay / PhonePe), after testing on real phones
+- **Later:** printable "Scan & Pay" poster (PDF) with shop name and QR
+
+---
+
+## 12. Before you start: checklist
+
+- [ ] Search GitHub and Maven Central for "qr-ivo" to make sure the name is free.
+- [ ] Check the latest Spring Boot 3.5.x and ZXing versions.
+- [ ] Have your GPG key and Central Portal token from kafka-dpdp ready.
+- [ ] Have a UPI ID ready for the ₹1 real-phone test.
