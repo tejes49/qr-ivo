@@ -137,6 +137,42 @@ public final class UpiValidator {
                 payment.transactionRef(), payment.merchantCode(), limits);
     }
 
+    /**
+     * Checks only the payee UPI ID. Useful for validating configuration field by field.
+     *
+     * @param payeeVpa the UPI ID to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> payeeVpaErrors(String payeeVpa) {
+        List<String> errors = new ArrayList<>();
+        checkVpa(payeeVpa, errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the payee name. Useful for validating configuration field by field.
+     *
+     * @param payeeName the name to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> payeeNameErrors(String payeeName) {
+        List<String> errors = new ArrayList<>();
+        checkName(payeeName, errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the merchant code ({@code null} or blank is valid: it is optional).
+     *
+     * @param merchantCode the code to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> merchantCodeErrors(String merchantCode) {
+        List<String> errors = new ArrayList<>();
+        checkMerchantCode(merchantCode, errors);
+        return errors;
+    }
+
     static void throwIfAny(List<String> errors) {
         if (!errors.isEmpty()) {
             throw new QrIvoException(errors);

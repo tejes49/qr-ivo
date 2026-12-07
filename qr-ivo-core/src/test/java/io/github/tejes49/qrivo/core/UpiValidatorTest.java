@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.math.BigDecimal;
+import java.util.List;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -311,6 +312,26 @@ class UpiValidatorTest {
             // Configurable limits are applied by the builder, not the record itself.
             assertThat(new UpiPayment("shop@okaxis", "Shop", null, "n".repeat(72), null, null).note())
                     .hasSize(72);
+        }
+
+        @Test
+        void singleFieldChecks() {
+            assertThat(UpiValidator.payeeVpaErrors("shop@okaxis")).isEmpty();
+            assertThat(UpiValidator.payeeVpaErrors("shop@"))
+                    .containsExactly("Invalid UPI ID 'shop@': expected format name@bank");
+            assertThat(UpiValidator.payeeNameErrors("Shop")).isEmpty();
+            assertThat(UpiValidator.payeeNameErrors(null)).containsExactly("Payee name must not be blank");
+            assertThat(UpiValidator.merchantCodeErrors(null)).isEmpty();
+            assertThat(UpiValidator.merchantCodeErrors("12"))
+                    .containsExactly("Merchant code '12' must be exactly 4 digits, e.g. 5411");
+        }
+
+        @Test
+        void exceptionWithHeading() {
+            assertThat(new QrIvoException("Invalid config", List.of("a")))
+                    .hasMessage("Invalid config: a");
+            assertThat(new QrIvoException("Invalid config", List.of("a", "b")))
+                    .hasMessage("Invalid config (2 problems): a; b");
         }
 
         @Test

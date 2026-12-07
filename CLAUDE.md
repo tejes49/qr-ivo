@@ -194,6 +194,7 @@ qr-ivo:
   qr:
     size: 300
     margin: 2
+    error-correction: M         # L, M, Q or H
   web:
     enabled: true               # turn off the /qr-ivo endpoints
     base-path: /qr-ivo

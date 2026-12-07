@@ -1,0 +1,214 @@
+package io.github.tejes49.qrivo.spring;
+
+import io.github.tejes49.qrivo.core.QrIvoException;
+import io.github.tejes49.qrivo.core.QrOptions;
+import io.github.tejes49.qrivo.core.UpiLinkBuilder;
+import io.github.tejes49.qrivo.core.UpiPayment;
+import io.github.tejes49.qrivo.core.UpiQrGenerator;
+import io.github.tejes49.qrivo.core.UpiValidator;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
+
+/**
+ * The main qr-ivo bean: UPI payment links and QR codes for the payee in {@code qr-ivo.*} config.
+ *
+ * <pre>{@code
+ * String link = qrIvo.link(new BigDecimal("499"), "Order 123");
+ * byte[] png  = qrIvo.qrPng(new BigDecimal("499"), "Order 123");
+ * String open = qrIvo.link(null, "Donation"); // customer types the amount
+ * }</pre>
+ *
+ * <p>Config is checked once, in the constructor: if anything is wrong, a {@link QrIvoException}
+ * naming every bad property is thrown, so the application fails at startup. The config is
+ * copied, so later changes to {@link QrIvoProperties} have no effect. Thread-safe.
+ */
+public class QrIvo {
+
+    private static final String PREFIX = "qr-ivo.";
+
+    private final String payeeVpa;
+    private final String payeeName;
+    private final String merchantCode;
+    private final UpiValidator.Limits limits;
+    private final QrOptions qrOptions;
+
+    /**
+     * Creates the bean from configuration, validating every value.
+     *
+     * @param properties the bound {@code qr-ivo.*} properties
+     * @throws QrIvoException listing every invalid property, by name
+     */
+    public QrIvo(QrIvoProperties properties) {
+        List<String> errors = new ArrayList<>();
+        prefixed(errors, "payee-vpa", UpiValidator.payeeVpaErrors(properties.getPayeeVpa()));
+        prefixed(errors, "payee-name", UpiValidator.payeeNameErrors(properties.getPayeeName()));
+        prefixed(errors, "merchant-code", UpiValidator.merchantCodeErrors(properties.getMerchantCode()));
+
+        // Check each value on its own so every error can name its property.
+        int defaultNote = UpiValidator.DEFAULT_NOTE_MAX_LENGTH;
+        check(errors, "max-amount", () -> new UpiValidator.Limits(properties.getMaxAmount(), defaultNote));
+        check(errors, "note-max-length", () -> new UpiValidator.Limits(null, properties.getNoteMaxLength()));
+
+        QrIvoProperties.Qr qr = properties.getQr();
+        check(errors, "qr.size", () -> QrOptions.ofSize(qr.getSize()));
+        check(errors, "qr.margin", () -> QrOptions.defaults().withMargin(qr.getMargin()));
+        check(errors, "qr.error-correction",
+                () -> QrOptions.defaults().withErrorCorrection(qr.getErrorCorrection()));
+
+        if (!errors.isEmpty()) {
+            throw new QrIvoException("Invalid qr-ivo configuration", errors);
+        }
+        this.payeeVpa = properties.getPayeeVpa();
+        this.payeeName = properties.getPayeeName();
+        this.merchantCode = properties.getMerchantCode();
+        this.limits = new UpiValidator.Limits(properties.getMaxAmount(), properties.getNoteMaxLength());
+        this.qrOptions = new QrOptions(qr.getSize(), qr.getMargin(), qr.getErrorCorrection());
+    }
+
+    // ---- Quick methods: payee from config, just amount + note ----
+
+    /**
+     * Builds a {@code upi://pay?...} link.
+     *
+     * @param amount amount in rupees, or {@code null} to let the customer type it
+     * @param note   note shown to the customer, or {@code null}
+     * @return the payment link
+     * @throws QrIvoException if the amount or note is invalid
+     */
+    public String link(BigDecimal amount, String note) {
+        return link(payment(amount, note));
+    }
+
+    /**
+     * Builds a QR code PNG using the configured {@code qr-ivo.qr.*} options.
+     *
+     * @param amount amount in rupees, or {@code null} to let the customer type it
+     * @param note   note shown to the customer, or {@code null}
+     * @return PNG bytes
+     * @throws QrIvoException if the amount or note is invalid
+     */
+    public byte[] qrPng(BigDecimal amount, String note) {
+        return qrPng(payment(amount, note));
+    }
+
+    /**
+     * Builds a QR code SVG using the configured {@code qr-ivo.qr.*} options.
+     *
+     * @param amount amount in rupees, or {@code null} to let the customer type it
+     * @param note   note shown to the customer, or {@code null}
+     * @return the SVG document
+     * @throws QrIvoException if the amount or note is invalid
+     */
+    public String qrSvg(BigDecimal amount, String note) {
+        return qrSvg(payment(amount, note));
+    }
+
+    // ---- Full control ----
+
+    /**
+     * Starts a payment with the payee, merchant code and limits from config already set.
+     *
+     * @return a builder; set amount, note, transaction ref, then call {@code build()}
+     */
+    public UpiPayment.Builder payment() {
+        return UpiPayment.builder()
+                .payeeVpa(payeeVpa)
+                .payeeName(payeeName)
+                .merchantCode(merchantCode)
+                .limits(limits);
+    }
+
+    /**
+     * Builds the link for a payment, after checking it against the configured limits.
+     *
+     * @param payment the payment, usually from {@link #payment()}
+     * @return the payment link
+     * @throws QrIvoException if the payment breaks the configured limits
+     */
+    public String link(UpiPayment payment) {
+        UpiValidator.validate(payment, limits);
+        return UpiLinkBuilder.build(payment);
+    }
+
+    /**
+     * Builds a QR code PNG for a payment using the configured {@code qr-ivo.qr.*} options.
+     *
+     * @param payment the payment, usually from {@link #payment()}
+     * @return PNG bytes
+     * @throws QrIvoException if the payment breaks the configured limits
+     */
+    public byte[] qrPng(UpiPayment payment) {
+        return qrPng(payment, qrOptions);
+    }
+
+    /**
+     * Builds a QR code PNG for a payment with explicit options.
+     *
+     * @param payment the payment, usually from {@link #payment()}
+     * @param options size, margin and error correction
+     * @return PNG bytes
+     * @throws QrIvoException if the payment breaks the configured limits or does not fit the size
+     */
+    public byte[] qrPng(UpiPayment payment, QrOptions options) {
+        return UpiQrGenerator.png(link(payment), options);
+    }
+
+    /**
+     * Builds a QR code SVG for a payment using the configured {@code qr-ivo.qr.*} options.
+     *
+     * @param payment the payment, usually from {@link #payment()}
+     * @return the SVG document
+     * @throws QrIvoException if the payment breaks the configured limits
+     */
+    public String qrSvg(UpiPayment payment) {
+        return qrSvg(payment, qrOptions);
+    }
+
+    /**
+     * Builds a QR code SVG for a payment with explicit options.
+     *
+     * @param payment the payment, usually from {@link #payment()}
+     * @param options size, margin and error correction
+     * @return the SVG document
+     * @throws QrIvoException if the payment breaks the configured limits or does not fit the size
+     */
+    public String qrSvg(UpiPayment payment, QrOptions options) {
+        return UpiQrGenerator.svg(link(payment), options);
+    }
+
+    /**
+     * Returns the QR options from {@code qr-ivo.qr.*}.
+     *
+     * @return the configured QR options
+     */
+    public QrOptions qrOptions() {
+        return qrOptions;
+    }
+
+    /**
+     * Returns the validation limits from {@code qr-ivo.max-amount} and {@code qr-ivo.note-max-length}.
+     *
+     * @return the configured limits
+     */
+    public UpiValidator.Limits limits() {
+        return limits;
+    }
+
+    private UpiPayment payment(BigDecimal amount, String note) {
+        return payment().amount(amount).note(note).build();
+    }
+
+    private static void prefixed(List<String> errors, String property, List<String> messages) {
+        messages.forEach(m -> errors.add(PREFIX + property + ": " + m));
+    }
+
+    private static void check(List<String> errors, String property, Supplier<?> construct) {
+        try {
+            construct.get();
+        } catch (QrIvoException e) {
+            prefixed(errors, property, e.getErrors());
+        }
+    }
+}

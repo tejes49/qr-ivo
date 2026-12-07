@@ -11,8 +11,10 @@ import java.util.List;
  */
 public class QrIvoException extends IllegalArgumentException {
 
+    /** Serialization version. */
     private static final long serialVersionUID = 1L;
 
+    /** Every problem found, in the order checked. */
     private final List<String> errors;
 
     /**
@@ -30,7 +32,22 @@ public class QrIvoException extends IllegalArgumentException {
      * @param errors the problems found; must not be empty
      */
     public QrIvoException(List<String> errors) {
-        super(format(errors));
+        this("Invalid UPI payment", errors, false);
+    }
+
+    /**
+     * Creates an exception reporting one or more problems under a heading, e.g.
+     * {@code "Invalid qr-ivo configuration: qr-ivo.payee-vpa: ..."}.
+     *
+     * @param heading what was being checked; prefixed to the message
+     * @param errors  the problems found; must not be empty
+     */
+    public QrIvoException(String heading, List<String> errors) {
+        this(heading, errors, true);
+    }
+
+    private QrIvoException(String heading, List<String> errors, boolean headingOnSingleError) {
+        super(format(heading, errors, headingOnSingleError));
         this.errors = List.copyOf(errors);
     }
 
@@ -43,13 +60,13 @@ public class QrIvoException extends IllegalArgumentException {
         return errors;
     }
 
-    private static String format(List<String> errors) {
+    private static String format(String heading, List<String> errors, boolean headingOnSingleError) {
         if (errors == null || errors.isEmpty()) {
             throw new IllegalArgumentException("QrIvoException needs at least one error message");
         }
         if (errors.size() == 1) {
-            return errors.get(0);
+            return headingOnSingleError ? heading + ": " + errors.get(0) : errors.get(0);
         }
-        return "Invalid UPI payment (" + errors.size() + " problems): " + String.join("; ", errors);
+        return heading + " (" + errors.size() + " problems): " + String.join("; ", errors);
     }
 }
