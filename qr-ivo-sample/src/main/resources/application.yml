@@ -1,0 +1,18 @@
+# qr-ivo sample app.
+# Your UPI ID comes from environment variables. Never write a real UPI ID in this file.
+#   QR_IVO_PAYEE_VPA   e.g. yourname@okhdfcbank
+#   QR_IVO_PAYEE_NAME  e.g. Your Name
+
+server:
+  address: 0.0.0.0          # listen on all interfaces, so a phone on the same Wi-Fi can connect
+  port: ${PORT:8080}
+
+qr-ivo:
+  payee-vpa: ${QR_IVO_PAYEE_VPA:demo@upi}
+  payee-name: ${QR_IVO_PAYEE_NAME:qr-ivo Demo}
+  max-amount: 100           # demo safety net: no test payment above ₹100
+  qr:
+    size: 300
+  web:
+    enabled: true
+    base-path: /qr-ivo

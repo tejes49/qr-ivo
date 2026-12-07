@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>qr-ivo sample</title>
+  <style>
+    :root { --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e3e6; --brand: #0b6e4f; --bad: #b3261e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+           color: var(--ink); background: #f6f6f7; }
+    main { max-width: 420px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: .95rem; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 4px; }
+    input { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #c9c9ce; border-radius: 8px; margin-bottom: 12px; }
+    input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+    button, .pay { display: block; width: 100%; font: inherit; font-weight: 600; text-align: center;
+                   padding: 12px; border-radius: 8px; border: 0; cursor: pointer; text-decoration: none; }
+    button { background: var(--ink); color: #fff; }
+    .pay { background: var(--brand); color: #fff; margin-top: 12px; }
+    .qr { display: block; margin: 0 auto; width: 100%; max-width: 300px; height: auto; image-rendering: pixelated; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: .9rem; }
+    dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+    .errors { background: #fdecea; color: var(--bad); border: 1px solid #f5c2bd; border-radius: 8px;
+              padding: 12px 12px 12px 32px; margin: 0 0 16px; }
+    .warn { background: #fff4e5; border: 1px solid #f2c27b; border-radius: 8px; padding: 12px; margin-bottom: 16px; font-size: .9rem; }
+    .hint { color: var(--muted); font-size: .85rem; margin: 8px 0 0; text-align: center; }
+    code { font-size: .8rem; word-break: break-all; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>qr-ivo sample</h1>
+  <p class="sub">UPI payment QR codes from <code>/qr-ivo/qr</code> and <code>/qr-ivo/link</code>.</p>
+
+  <div id="demo-warning" class="warn" hidden>
+    <strong>Placeholder UPI ID — do not pay.</strong>
+    This QR pays <code id="demo-vpa"></code>, which may belong to a stranger.
+    Restart the app with <code>QR_IVO_PAYEE_VPA</code> and <code>QR_IVO_PAYEE_NAME</code> set to your own.
+  </div>
+
+  <form id="form" class="card" novalidate>
+    <label for="amount">Amount (₹)</label>
+    <input id="amount" name="amount" inputmode="decimal" value="1" autocomplete="off"
+           placeholder="Leave empty to let the payer type it">
+    <label for="note">Note</label>
+    <input id="note" name="note" value="qr-ivo test" maxlength="80" autocomplete="off">
+    <button type="submit">Generate</button>
+  </form>
+
+  <ul id="errors" class="errors" role="alert" hidden></ul>
+
+  <section id="result" class="card" hidden>
+    <img id="qr" class="qr" alt="UPI payment QR code" width="300" height="300">
+    <a id="pay" class="pay" href="#">Pay with UPI</a>
+    <p class="hint">The button opens your UPI app on Android. On a computer, scan the QR with your phone.</p>
+    <dl>
+      <dt>Payee</dt><dd id="d-name"></dd>
+      <dt>UPI ID</dt><dd id="d-vpa"></dd>
+      <dt>Amount</dt><dd id="d-amount"></dd>
+      <dt>Note</dt><dd id="d-note"></dd>
+      <dt>Link</dt><dd><code id="d-link"></code></dd>
+    </dl>
+  </section>
+</main>
+
+<script>
+  const BASE = "/qr-ivo";
+  const DEMO_VPA = "demo@upi";
+  const $ = (id) => document.getElementById(id);
+
+  function query() {
+    const params = new URLSearchParams();
+    const amount = $("amount").value.trim();
+    const note = $("note").value.trim();
+    if (amount) params.set("amount", amount);
+    if (note) params.set("note", note);
+    return params.toString();
+  }
+
+  function showErrors(messages) {
+    const list = $("errors");
+    list.replaceChildren(...messages.map((m) => {
+      const li = document.createElement("li");
+      li.textContent = m;                       // textContent: never interpret as HTML
+      return li;
+    }));
+    list.hidden = messages.length === 0;
+    if (messages.length) $("result").hidden = true;
+  }
+
+  /** Reads the {"error":"...","errors":[...]} body of a 400 response. */
+  async function errorsFrom(response) {
+    try {
+      const body = await response.json();
+      if (Array.isArray(body.errors) && body.errors.length) return body.errors;
+      if (body.error) return [body.error];
+    } catch (ignored) { /* not JSON */ }
+    return ["Request failed (HTTP " + response.status + ")"];
+  }
+
+  function showDetails(link) {
+    // upi://pay?pa=...&pn=... : read the params back so you can check them before paying
+    const p = new URLSearchParams(link.substring(link.indexOf("?") + 1));
+    $("d-name").textContent = p.get("pn") || "";
+    $("d-vpa").textContent = p.get("pa") || "";
+    $("d-amount").textContent = p.get("am") ? "₹" + p.get("am") : "(payer types it)";
+    $("d-note").textContent = p.get("tn") || "";
+    $("d-link").textContent = link;
+    $("demo-vpa").textContent = p.get("pa") || "";
+    $("demo-warning").hidden = p.get("pa") !== DEMO_VPA;
+  }
+
+  async function generate(event) {
+    if (event) event.preventDefault();
+    const q = query();
+    let response;
+    try {
+      response = await fetch(BASE + "/link" + (q ? "?" + q : ""));
+    } catch (e) {
+      showErrors(["Could not reach the server: " + e.message]);
+      return;
+    }
+    if (!response.ok) {
+      showErrors(await errorsFrom(response));
+      return;
+    }
+    const { link } = await response.json();
+    showErrors([]);
+    showDetails(link);
+    $("pay").href = link;
+
+    // The QR is a plain <img>: this is all a real page needs.
+    const img = $("qr");
+    const src = BASE + "/qr" + (q ? "?" + q : "");
+    img.onerror = async () => showErrors(await errorsFrom(await fetch(src)));
+    img.src = src;
+    $("result").hidden = false;
+  }
+
+  $("form").addEventListener("submit", generate);
+  generate();
+</script>
+</body>
+</html>
