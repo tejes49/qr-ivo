@@ -34,6 +34,8 @@
 
 Gradle: `implementation("io.github.tejes49:qr-ivo-spring-boot-starter:0.1.0")`
 
+> **Note:** the `/qr-ivo` endpoints need `spring-boot-starter-web` in your app; the `QrIvo` bean works without it.
+
 **2. Add two lines to `application.yml`:**
 
 ```yaml
