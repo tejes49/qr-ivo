@@ -337,6 +337,7 @@ String openLink = qrIvo.link(null, "Donation");
 - Never log the full payment link at `INFO` level; use `DEBUG`.
 - Keep `qr-ivo-core` free of Spring. If you're about to import `org.springframework` in core, stop.
 - Each phase = its own git commit (or a few small ones) with a clear message, e.g. `feat(core): add UPI link builder`.
+- **Never** add `Co-Authored-By` or any Claude/Anthropic trailer (e.g. "Generated with Claude Code") to commit messages or PR descriptions.
 
 ### Useful commands
 ```bash

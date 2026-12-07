@@ -35,3 +35,6 @@ Thumbs.db
 *.gpg
 *.asc
 settings-security.xml
+
+# Claude Code personal settings
+.claude/settings.local.json
