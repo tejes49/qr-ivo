@@ -22,7 +22,7 @@
 
 ## Quick start
 
-**1. Add the dependency** (Java 17+, Spring Boot 3; tested on 3.5):
+**1. Add the dependency** (Java 17+; tested with Spring Boot 3.5.16 and 4.2.0):
 
 ```xml
 <dependency>
@@ -157,10 +157,10 @@ Optional limits: `.limits(UpiValidator.Limits.defaults().withMaxAmount(new BigDe
 | Property | Default | Description |
 |---|---|---|
 | `qr-ivo.payee-vpa` | — | **Required.** Your UPI ID, e.g. `shop@okaxis`. Without it qr-ivo stays off. |
-| `qr-ivo.payee-name` | — | **Required.** Name shown to the customer (max 99 characters). |
+| `qr-ivo.payee-name` | — | **Required.** Name shown to the customer (max 99 characters, a conservative default). |
 | `qr-ivo.merchant-code` | — | 4-digit merchant category code. Merchant UPI accounts only. |
 | `qr-ivo.max-amount` | no limit | Largest amount per payment, e.g. `100000.00`. |
-| `qr-ivo.note-max-length` | `50` | Longest note allowed, in characters. |
+| `qr-ivo.note-max-length` | `50` | Longest note allowed, in characters. A conservative default; raise or lower it to suit your UPI apps. |
 | `qr-ivo.qr.size` | `300` | QR width and height in pixels (100–1000). |
 | `qr-ivo.qr.margin` | `2` | Quiet zone around the code, in modules (0–20). |
 | `qr-ivo.qr.error-correction` | `M` | `L`, `M`, `Q` or `H`. Higher survives more damage but is denser. |
@@ -170,9 +170,24 @@ Optional limits: `.limits(UpiValidator.Limits.defaults().withMaxAmount(new BigDe
 
 IntelliJ and VS Code auto-complete these in `application.yml`.
 
-Built-in rules: amounts must be > 0 with at most 2 decimal places and at most ₹99,999,999.99;
-transaction references are up to 35 letters, digits, `-` or `_`. Each QR module gets at least
-2 pixels, so a very long name or note needs a bigger `size`. The error message tells you the minimum.
+### Validation limits
+
+The length limits are **conservative defaults**, not numbers quoted from NPCI's UPI linking
+specification. They were chosen to work in common UPI apps and were checked with real ₹1
+payments in GPay and PhonePe. UPI apps may still shorten a long name or note on screen.
+
+| Field | Rule | Configurable? |
+|---|---|---|
+| UPI ID (`pa`) | `name@bank`: 2–256 of `a-z A-Z 0-9 . _ -`, then `@`, then 2–64 letters/digits | No |
+| Payee name (`pn`) | Not blank, max **99** characters | No |
+| Note (`tn`) | Max **50** characters by default | **Yes**: `qr-ivo.note-max-length` (or `Limits.withNoteMaxLength` in plain Java) |
+| Transaction ref (`tr`) | Max **35** characters: letters, digits, `-`, `_` | No |
+| Merchant code (`mc`) | Exactly 4 digits | No |
+| Amount (`am`) | > 0, at most 2 decimal places, at most `qr-ivo.max-amount` if set, and never above ₹99,999,999.99 (a hard cap that rejects absurd input) | `max-amount` only |
+
+Lengths count Unicode code points, not UTF-8 bytes, so Hindi or Tamil text isn't counted three times over.
+Each QR module gets at least 2 pixels, so a very long name or note needs a bigger `size`;
+the error message tells you the minimum.
 
 ## Important limits
 

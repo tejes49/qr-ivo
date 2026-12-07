@@ -12,6 +12,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class QrIvoSampleApplication {
 
+    /** Created by Spring Boot. */
+    public QrIvoSampleApplication() {
+    }
+
     /**
      * Starts the demo.
      *

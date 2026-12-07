@@ -150,7 +150,7 @@ upi://pay?pa=shop@okaxis&pn=Tejes%20Store&am=499.00&cu=INR&tn=Order%20123&tr=ORD
 | `transactionRef` | Max 35 chars, only letters/digits/`-`/`_` | |
 | `merchantCode` | Exactly 4 digits | |
 
-> ⚠️ **Verify the limits** (note length, name length, ref length) against NPCI's UPI linking spec and real apps before release. Keep them as constants in one place so they're easy to change. If unsure, be lenient rather than strict: a wrongly rejected payment is worse than a long note that gets cut off.
+> **Limits are conservative defaults** (name 99, note 50, ref 35), not values quoted from NPCI's UPI linking spec. Decided before 0.1.0: keep them, document them as conservative defaults in the README, and keep the note limit configurable (`qr-ivo.note-max-length` / `Limits.withNoteMaxLength`). They are constants in `UpiValidator` so they're easy to change. Verified with real ₹1 payments in GPay and PhonePe.
 
 - Throw **one** exception type: `QrIvoException` (extends `IllegalArgumentException`) with a clear, human-readable message.
 - Collect **all** errors and report them together, not just the first one.

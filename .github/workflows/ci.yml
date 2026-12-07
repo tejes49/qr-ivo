@@ -9,12 +9,23 @@ permissions:
 
 jobs:
   build:
-    name: Build (Java ${{ matrix.java }})
+    name: Java ${{ matrix.java }} / Spring Boot ${{ matrix.boot }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        java: [ '17', '21' ]
+        include:
+          # Default build: Spring Boot version from the parent pom (3.5.x)
+          - java: '17'
+            boot: '3.5 (pom)'
+            boot-arg: ''
+          - java: '21'
+            boot: '3.5 (pom)'
+            boot-arg: ''
+          # Same code, built and tested against Spring Boot 4
+          - java: '17'
+            boot: '4.2.0'
+            boot-arg: '-Dspring-boot.version=4.2.0'
     steps:
       - uses: actions/checkout@v4
 
@@ -26,4 +37,4 @@ jobs:
           cache: maven
 
       - name: Build and test
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp verify ${{ matrix.boot-arg }}

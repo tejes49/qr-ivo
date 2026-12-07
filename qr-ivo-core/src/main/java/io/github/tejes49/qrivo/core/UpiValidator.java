@@ -11,23 +11,29 @@ import java.util.regex.Pattern;
  * <p>Every rule is checked and <b>all</b> problems are reported together in one
  * {@link QrIvoException}, not just the first one.
  *
- * <p>The length limits below are deliberately lenient. A payment that is wrongly
- * rejected is worse than a long note that a UPI app cuts off.
+ * <p>The length limits ({@link #MAX_NAME_LENGTH}, {@link #DEFAULT_NOTE_MAX_LENGTH},
+ * {@link #MAX_REF_LENGTH}) are <b>conservative defaults</b>, not values quoted from NPCI's
+ * UPI linking specification. They are chosen so that links work in common UPI apps
+ * (verified with real ₹1 payments in GPay and PhonePe). Apps may still shorten long
+ * names or notes on screen. The note limit can be changed with
+ * {@link Limits#withNoteMaxLength(int)} or {@code qr-ivo.note-max-length}.
  */
-// TODO before 0.1.0: verify the limits against NPCI's UPI linking spec and real apps.
 public final class UpiValidator {
 
     /** Allowed UPI ID (VPA) format: {@code name@bank}. */
     public static final Pattern VPA_PATTERN =
             Pattern.compile("^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$");
 
-    /** Maximum payee name length, in characters. */
+    /** Maximum payee name length, in characters. A conservative default, not an NPCI value. */
     public static final int MAX_NAME_LENGTH = 99;
 
-    /** Default maximum note length, in characters. Can be changed with {@link Limits}. */
+    /**
+     * Default maximum note length, in characters. A conservative default, not an NPCI value;
+     * change it with {@link Limits#withNoteMaxLength(int)} or {@code qr-ivo.note-max-length}.
+     */
     public static final int DEFAULT_NOTE_MAX_LENGTH = 50;
 
-    /** Maximum transaction reference length, in characters. */
+    /** Maximum transaction reference length, in characters. A conservative default, not an NPCI value. */
     public static final int MAX_REF_LENGTH = 35;
 
     /** Maximum number of decimal places in an amount (paise). */
