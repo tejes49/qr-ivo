@@ -210,7 +210,7 @@ the error message tells you the minimum.
 ```bash
 mvn -DskipTests package
 QR_IVO_PAYEE_VPA=yourname@okhdfcbank QR_IVO_PAYEE_NAME="Your Name" \
-  java -jar qr-ivo-sample/target/qr-ivo-sample-0.1.0-SNAPSHOT.jar
+  java -jar qr-ivo-sample/target/qr-ivo-sample-*.jar
 ```
 
 It prints a `http://192.168.x.x:8080` address you can open on a phone on the same Wi-Fi.

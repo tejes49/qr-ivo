@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.github.tejes49</groupId>
         <artifactId>qr-ivo-parent</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>0.1.0</version>
     </parent>
 
     <artifactId>qr-ivo-sample</artifactId>
@@ -15,9 +15,13 @@
     <description>Demo Spring Boot app for qr-ivo. Not published.</description>
 
     <properties>
-        <!-- Demo only: never publish this module -->
+        <!-- Demo only: never publish this module (also excluded from the Central bundle
+             in the parent's release profile). No sources/javadoc/signatures needed. -->
         <maven.deploy.skip>true</maven.deploy.skip>
         <maven.install.skip>true</maven.install.skip>
+        <maven.source.skip>true</maven.source.skip>
+        <maven.javadoc.skip>true</maven.javadoc.skip>
+        <gpg.skip>true</gpg.skip>
     </properties>
 
     <dependencies>
