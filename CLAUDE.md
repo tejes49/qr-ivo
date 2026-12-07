@@ -245,7 +245,7 @@ String openLink = qrIvo.link(null, "Donation");
 - `QrIvoWebAutoConfiguration`:
   - `@ConditionalOnWebApplication(type = SERVLET)`
   - `@ConditionalOnProperty(prefix = "qr-ivo.web", name = "enabled", matchIfMissing = true)`
-- `QrIvoProperties` is `@Validated` so a bad UPI ID in config **fails at startup** with a clear message, not later at runtime.
+- Bad config (e.g. an invalid UPI ID) must **fail at startup** with a clear message, not later at runtime. This is done **without** Bean Validation (no `@Validated`, no `spring-boot-starter-validation`): when the `QrIvo` bean is created, it checks the configured payee (and merchant code, limits) with the core `UpiValidator` and throws `QrIvoException`, which stops the context from starting. One set of rules, in core, used everywhere.
 - Register both classes in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
 - Add `spring-boot-configuration-processor` (optional) so IntelliJ / VS Code auto-complete `qr-ivo.*` in application.yml.
 
