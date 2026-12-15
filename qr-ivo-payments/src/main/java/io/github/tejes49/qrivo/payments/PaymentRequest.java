@@ -27,6 +27,8 @@ import java.util.regex.Pattern;
  * @param reference    the transaction ref ({@code tr}) sent in the link
  * @param note         the app's own note, or {@code null}. The link shows it, shortened if needed,
  *                     followed by the reference
+ * @param gatewayQr    the gateway's QR code for this request, or {@code null} if it is paid with the
+ *                     link from {@link PaymentService}
  * @param status       current status
  * @param createdAt    when it was created
  * @param expiresAt    last moment a payment is accepted automatically
@@ -48,6 +50,7 @@ public record PaymentRequest(
         String currency,
         String reference,
         String note,
+        GatewayQr gatewayQr,
         PaymentStatus status,
         Instant createdAt,
         Instant expiresAt,
@@ -124,7 +127,7 @@ public record PaymentRequest(
 
     static PaymentRequest pending(String id, String orderId, String payeeId, BigDecimal amount,
                                   String reference, String note, Instant createdAt, Instant expiresAt) {
-        return new PaymentRequest(id, orderId, payeeId, amount, UpiLinkBuilder.CURRENCY, reference, note,
+        return new PaymentRequest(id, orderId, payeeId, amount, UpiLinkBuilder.CURRENCY, reference, note, null,
                 PaymentStatus.PENDING, createdAt, expiresAt, null, null, List.of(), null, null, 0);
     }
 
@@ -142,6 +145,12 @@ public record PaymentRequest(
     boolean hasPayment(String externalId) {
         return (confirmation != null && externalId.equals(confirmation.externalId()))
                 || reviews.stream().anyMatch(r -> r.externalId().equals(externalId));
+    }
+
+    PaymentRequest withGatewayQr(GatewayQr qr) {
+        return new PaymentRequest(id, orderId, payeeId, amount, currency, reference, note, qr, status,
+                createdAt, expiresAt, paidAt, confirmation, reviews, notifiedAt, pendingNotification,
+                version + 1);
     }
 
     PaymentRequest paid(PaymentConfirmation by, Instant at, Instant retryAt) {
@@ -217,7 +226,7 @@ public record PaymentRequest(
     private PaymentRequest copy(PaymentStatus newStatus, Instant newPaidAt, PaymentConfirmation by,
                                 List<PaymentReview> newReviews, Instant newNotifiedAt,
                                 PendingNotification pending) {
-        return new PaymentRequest(id, orderId, payeeId, amount, currency, reference, note, newStatus,
+        return new PaymentRequest(id, orderId, payeeId, amount, currency, reference, note, gatewayQr, newStatus,
                 createdAt, expiresAt, newPaidAt, by, newReviews, newNotifiedAt, pending, version + 1);
     }
 }

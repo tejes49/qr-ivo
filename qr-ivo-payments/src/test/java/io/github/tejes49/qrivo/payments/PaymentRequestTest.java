@@ -25,7 +25,7 @@ class PaymentRequestTest {
 
     private static PaymentRequest request(PaymentStatus status, Instant paidAt,
                                           PaymentConfirmation by, List<PaymentReview> reviews) {
-        return new PaymentRequest("id1", "ORD1", "shop", new BigDecimal("499"), "INR", "REF1", null,
+        return new PaymentRequest("id1", "ORD1", "shop", new BigDecimal("499"), "INR", "REF1", null, null,
                 status, T0, T0.plusSeconds(60), paidAt, by, reviews, null, null, 0);
     }
 
@@ -36,7 +36,7 @@ class PaymentRequestTest {
 
     @Test
     void reportsEveryProblemTogether() {
-        assertThatThrownBy(() -> new PaymentRequest("a b", " ", "x@upi", null, "USD", "R-1", "a\nb",
+        assertThatThrownBy(() -> new PaymentRequest("a b", " ", "x@upi", null, "USD", "R-1", "a\nb", null,
                 null, T0, T0, null, null, null, null, null, -1))
                 .isInstanceOfSatisfying(QrIvoException.class,
                         e -> assertThat(e.getErrors()).hasSize(10));
@@ -112,8 +112,18 @@ class PaymentRequestTest {
 
     private static PaymentRequest withNotification(PaymentStatus status, Instant notifiedAt,
                                                    PendingNotification pending) {
-        return new PaymentRequest("id1", "ORD1", "shop", BigDecimal.ONE, "INR", "REF1", null, status,
+        return new PaymentRequest("id1", "ORD1", "shop", BigDecimal.ONE, "INR", "REF1", null, null, status,
                 T0, T0.plusSeconds(60), null, null, null, notifiedAt, pending, 1);
+    }
+
+    @Test
+    void gatewayQrNeedsSafeContentOrImage() {
+        assertThatCode(() -> new GatewayQr("qr_1", null, "https://example.com/qr", T0)).doesNotThrowAnyException();
+        assertThatCode(() -> new GatewayQr("qr_1", "upi://pay?pa=x@y", " ", T0)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> new GatewayQr("qr_1", "javascript:alert(1)", "http://example.com", null))
+                .isInstanceOfSatisfying(QrIvoException.class, e -> assertThat(e.getErrors()).hasSize(3));
+        assertThatThrownBy(() -> new GatewayQr(" ", null, null, T0))
+                .isInstanceOfSatisfying(QrIvoException.class, e -> assertThat(e.getErrors()).hasSize(2));
     }
 
     @Test

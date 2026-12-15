@@ -202,6 +202,25 @@ public final class PaymentService {
         return signer != null ? UpiLinkBuilder.build(payment, signer) : UpiLinkBuilder.build(payment);
     }
 
+    /**
+     * Saves the QR code that a gateway made for a {@code PENDING} request. The first one wins: if the
+     * request already has one, nothing changes.
+     *
+     * @param id the payment ID
+     * @param qr the gateway's QR code
+     * @return the request as it is stored now; its {@link PaymentRequest#gatewayQr()} may be another one
+     * @throws QrIvoException if the ID is unknown or the request is no longer {@code PENDING}
+     */
+    public PaymentRequest attachGatewayQr(String id, GatewayQr qr) {
+        Objects.requireNonNull(qr, "qr");
+        return change(() -> byId(id), current -> {
+            if (current.status() != PaymentStatus.PENDING) {
+                throw new QrIvoException("A payment that is " + current.status() + " can't get a QR code");
+            }
+            return current.gatewayQr() != null ? current : current.withGatewayQr(qr);
+        });
+    }
+
     private String noteFor(PaymentRequest request) {
         if (request.note() == null) {
             return request.reference();

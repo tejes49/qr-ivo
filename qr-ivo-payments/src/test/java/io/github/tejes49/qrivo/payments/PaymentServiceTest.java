@@ -171,6 +171,22 @@ class PaymentServiceTest {
         assertThat(signing.create("ORD1", AMOUNT, "m").link()).endsWith("&sign=c2ln");
     }
 
+    // ---- gateway QR ----
+
+    @Test
+    void firstGatewayQrIsSavedAndSurvivesEveryChange() {
+        PaymentRequest p = create();
+        GatewayQr first = new GatewayQr("qr_1", null, "https://example.com/1", p.expiresAt());
+        assertThat(service.attachGatewayQr(p.id(), first).gatewayQr()).isEqualTo(first);
+        GatewayQr second = new GatewayQr("qr_2", null, "https://example.com/2", p.expiresAt());
+        assertThat(service.attachGatewayQr(p.id(), second).gatewayQr()).isEqualTo(first);
+        assertThat(events.all).isEmpty();
+        assertThat(pay(p, "pay_1").gatewayQr()).isEqualTo(first);
+        assertThat(pay(p, "pay_2").gatewayQr()).isEqualTo(first);
+        assertThatThrownBy(() -> service.attachGatewayQr(p.id(), second)).isInstanceOf(QrIvoException.class)
+                .hasMessageContaining("PAID can't get a QR code");
+    }
+
     // ---- note ----
 
     /** The decoded tn of a link for an order with this note. */

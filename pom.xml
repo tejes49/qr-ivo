@@ -49,6 +49,7 @@
     <modules>
         <module>qr-ivo-core</module>
         <module>qr-ivo-payments</module>
+        <module>qr-ivo-razorpay</module>
         <module>qr-ivo-spring-boot-starter</module>
         <module>qr-ivo-sample</module>
     </modules>
@@ -62,6 +63,7 @@
         <!-- Override with -Dspring-boot.version=4.x.y to test against Spring Boot 4 -->
         <spring-boot.version>3.5.16</spring-boot.version>
         <zxing.version>3.5.4</zxing.version>
+        <wiremock.version>3.13.2</wiremock.version>
 
         <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.5.3</maven-surefire-plugin.version>
@@ -98,6 +100,14 @@
                 </exclusions>
             </dependency>
 
+            <!-- Fake HTTP server for tests. Standalone, so its Jetty and Jackson can't clash with
+                 the versions that Spring Boot manages. -->
+            <dependency>
+                <groupId>org.wiremock</groupId>
+                <artifactId>wiremock-standalone</artifactId>
+                <version>${wiremock.version}</version>
+            </dependency>
+
             <!-- Our own modules -->
             <dependency>
                 <groupId>io.github.tejes49</groupId>
@@ -107,6 +117,11 @@
             <dependency>
                 <groupId>io.github.tejes49</groupId>
                 <artifactId>qr-ivo-payments</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.tejes49</groupId>
+                <artifactId>qr-ivo-razorpay</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -153,7 +168,8 @@
              "-P release", so normal builds (mvn verify, CI) need no GPG key and no Central account.
              Dry run (sign, no upload):  mvn -P release clean verify
              Release:                    mvn -P release clean deploy
-             Published: qr-ivo-parent (pom), qr-ivo-core, qr-ivo-payments, qr-ivo-spring-boot-starter.
+             Published: qr-ivo-parent (pom), qr-ivo-core, qr-ivo-payments, qr-ivo-razorpay,
+             qr-ivo-spring-boot-starter.
              qr-ivo-sample is never published (see excludeArtifacts and the sample's pom). -->
         <profile>
             <id>release</id>

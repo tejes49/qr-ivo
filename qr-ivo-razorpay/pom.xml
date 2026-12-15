@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.github.tejes49</groupId>
+        <artifactId>qr-ivo-parent</artifactId>
+        <version>0.3.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>qr-ivo-razorpay</artifactId>
+    <name>qr-ivo-razorpay</name>
+    <description>Razorpay QR codes and webhooks for qr-ivo payments (plain Java, no Spring, no Razorpay SDK).</description>
+
+    <!-- Rule: depends ONLY on qr-ivo-payments and Gson. HTTP uses the JDK's HttpClient. This is the only
+         module that makes network calls, and only to Razorpay. -->
+    <dependencies>
+        <dependency>
+            <groupId>io.github.tejes49</groupId>
+            <artifactId>qr-ivo-payments</artifactId>
+        </dependency>
+        <!-- Version from the Spring Boot BOM -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
+
+        <!-- Test -->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- javase: only for decoding QR images back -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>javase</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

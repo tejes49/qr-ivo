@@ -411,6 +411,43 @@ statement, is safe: each line is recorded once.
 - **Look at the report before you apply it**, also at `report.problems()`, the rows that couldn't be read. Many
   problems or wrong amounts mean that the mapping is wrong.
 
+## Razorpay QR codes (from 0.3.0)
+
+> Not released yet. It will be in the new module `qr-ivo-razorpay`.
+
+With a Razorpay account, every payment gets its own QR code for exactly one payment of exactly that amount, and
+Razorpay tells your server when it is paid. The money goes to your Razorpay account.
+
+```java
+RazorpayClient client = RazorpayClient.builder(
+        System.getenv("RAZORPAY_KEY_ID"), System.getenv("RAZORPAY_KEY_SECRET")).build();
+PaymentService payments = PaymentService.builder(store, payees).expiry(Duration.ofMinutes(35)).build();
+RazorpayGateway gateway = new RazorpayGateway(client, payments);        // QR codes close after 30 minutes
+
+PaymentRequest request = payments.create("ORD1", amountFromYourDatabase, "shop").request();
+GatewayQr qr = gateway.createQr(request).gatewayQr();
+Optional<byte[]> png = RazorpayGateway.qrPng(qr, QrOptions.defaults()); // if empty, show qr.imageUrl()
+```
+
+In your webhook endpoint, pass on the body **as raw bytes**, before anything parses it:
+
+```java
+RazorpayWebhookHandler webhook = new RazorpayWebhookHandler(
+        new RazorpayWebhookVerifier(System.getenv("RAZORPAY_WEBHOOK_SECRET")), store, payments);
+// REJECTED: answer 400. IGNORED or RECORDED: answer 200.
+RazorpayWebhookHandler.Result result = webhook.handle(rawBody, signatureHeader);    // X-Razorpay-Signature
+```
+
+- **Ask Razorpay to turn on QR codes** for your account first; they are off by default. To let qr-ivo draw the QR
+  code itself, also ask for `qr_image_content`. Without it you get an image URL.
+- **Show the Razorpay QR code only**, not the link that `PaymentService` returns. That link pays the payee's UPI ID
+  directly, and Razorpay never hears of it.
+- **Let the request expire a few minutes after the QR code closes**, as above. Otherwise a payment in the last
+  second can be reported too late and needs review.
+- **Keep all three secrets out of your code and config files.** The webhook secret is not the key secret, and test
+  and live mode have different ones.
+- **If a webhook could have been missed,** `gateway.checkPayments(request)` asks Razorpay.
+
 ## Important limits
 
 - **qr-ivo does not confirm payments.** A UPI QR code only *asks* the customer's app to pay.
