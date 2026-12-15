@@ -6,21 +6,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
 import com.google.zxing.MultiFormatReader;
+import com.google.zxing.NotFoundException;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,12 +45,21 @@ class UpiLinkSignerTest {
 
     private static KeyPair keys;
 
+    /** A fixed key, so signatures (and the QR codes made from them) are the same in every run. */
     @BeforeAll
-    static void generateKeys() throws GeneralSecurityException {
-        keys = rsaKeys();
+    static void loadKeys() throws GeneralSecurityException, IOException {
+        try (InputStream in = UpiLinkSignerTest.class.getResourceAsStream("/test-only-rsa-key.pem")) {
+            String pem = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            byte[] der = Base64.getMimeDecoder().decode(pem.substring(
+                    pem.indexOf("KEY-----") + "KEY-----".length(), pem.indexOf("-----END")));
+            KeyFactory factory = KeyFactory.getInstance("RSA");
+            RSAPrivateCrtKey key = (RSAPrivateCrtKey) factory.generatePrivate(new PKCS8EncodedKeySpec(der));
+            keys = new KeyPair(factory.generatePublic(
+                    new RSAPublicKeySpec(key.getModulus(), key.getPublicExponent())), key);
+        }
     }
 
-    private static KeyPair rsaKeys() throws GeneralSecurityException {
+    private static KeyPair randomKeys() throws GeneralSecurityException {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         return generator.generateKeyPair();
@@ -80,7 +98,7 @@ class UpiLinkSignerTest {
         String signed = UpiLinkBuilder.build(payment, new RsaUpiLinkSigner(keys.getPrivate()));
 
         assertThat(verifies(signed, keys.getPublic())).isTrue();
-        assertThat(verifies(signed, rsaKeys().getPublic())).as("someone else's key").isFalse();
+        assertThat(verifies(signed, randomKeys().getPublic())).as("someone else's key").isFalse();
     }
 
     @Test
@@ -119,15 +137,48 @@ class UpiLinkSignerTest {
     void signedLinkScansBack(UpiPayment payment) throws Exception {
         String signed = UpiLinkBuilder.build(payment, new RsaUpiLinkSigner(keys.getPrivate()));
 
-        BufferedImage image = ImageIO.read(new ByteArrayInputStream(
-                UpiQrGenerator.png(signed, QrOptions.ofSize(800))));
-        int[] pixels = image.getRGB(0, 0, 800, 800, null, 0, 800);
-        String scanned = new MultiFormatReader().decode(
-                new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(800, 800, pixels))),
-                Map.of(DecodeHintType.TRY_HARDER, true)).getText();
+        String scanned = scan(signed, 800);
 
         assertThat(scanned).isEqualTo(signed);
         assertThat(verifies(scanned, keys.getPublic())).isTrue();
+    }
+
+    /**
+     * The fixed key above can't show a problem that only some signatures cause, so this one tries many.
+     * Random on purpose: if it ever fails, the message has the exact links to reproduce it with.
+     */
+    @Test
+    void signedLinksScanBackWhateverTheKey() {
+        List<String> failures = IntStream.range(0, 200).parallel().boxed().flatMap(i -> {
+            UpiLinkSigner signer;
+            try {
+                signer = new RsaUpiLinkSigner(randomKeys().getPrivate());
+            } catch (GeneralSecurityException e) {
+                throw new IllegalStateException(e);
+            }
+            return payments().map(payment -> UpiLinkBuilder.build(payment, signer))
+                    .flatMap(link -> Stream.of(300, 500, 800, 1000)
+                            .filter(size -> !link.equals(scan(link, size)))
+                            .map(size -> size + " px: " + link));
+        }).toList();
+
+        assertThat(failures).as("links that don't scan back, out of 200 keys x 3 payments x 4 sizes").isEmpty();
+    }
+
+    /** Draws the link as a PNG and scans it; returns {@code null} if no code is found. */
+    private static String scan(String link, int size) {
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(
+                    UpiQrGenerator.png(link, QrOptions.ofSize(size))));
+            int[] pixels = image.getRGB(0, 0, size, size, null, 0, size);
+            return new MultiFormatReader().decode(
+                    new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(size, size, pixels))),
+                    Map.of(DecodeHintType.TRY_HARDER, true)).getText();
+        } catch (NotFoundException e) {
+            return null;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     // ---------- Never silently unsigned ----------

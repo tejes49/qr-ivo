@@ -286,7 +286,8 @@ If the key lives in a key store or HSM, define your own `UpiLinkSigner` bean; it
 In plain Java, use `UpiLinkBuilder.build(payment, new RsaUpiLinkSigner(privateKey))`
 with `mode`, `orgId` and `transactionRef` set on the payment.
 
-A signature makes the QR code denser, so use a larger `size` if phones struggle to scan it.
+A signature makes the QR code denser (about 85–97 modules wide instead of 35–60), so the same `size` gives
+smaller dots. If phones struggle to scan it, use a larger `size` and test with the UPI apps you care about.
 
 ## All configuration options
 

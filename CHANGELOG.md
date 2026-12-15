@@ -35,6 +35,12 @@ working and produces exactly the same links. See
   The old methods still work when called directly, but a subclass that overrides them no longer
   intercepts requests.
 
+### Fixed
+
+- Some QR codes (up to a few percent, mostly long links) could not be found by some scanners, because part of the data
+  looked like a corner marker. Every code is now read back before it is returned, and redrawn with another
+  standard mask pattern if needed. Such a link gets a different image than in 0.1.0; the link is unchanged.
+
 ### Deprecated
 
 - `qr-ivo.max-amount`: use `qr-ivo.limits.max-amount`.

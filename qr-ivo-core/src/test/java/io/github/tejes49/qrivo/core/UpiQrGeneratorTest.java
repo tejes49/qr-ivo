@@ -3,13 +3,18 @@ package io.github.tejes49.qrivo.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.google.zxing.BarcodeFormat;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
+import com.google.zxing.EncodeHintType;
 import com.google.zxing.MultiFormatReader;
 import com.google.zxing.NotFoundException;
 import com.google.zxing.Result;
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
+import com.google.zxing.common.BitMatrix;
 import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -183,6 +188,47 @@ class UpiQrGeneratorTest {
 
         assertThat(decode(readPng(UpiQrGenerator.png(link, options)))).isEqualTo(link);
         assertThat(decode(renderSvg(UpiQrGenerator.svg(link, options), 8))).isEqualTo(link);
+    }
+
+    /** ZXing's own choice of mask, as used before 0.2.0, at 6 pixels per module. */
+    private static BufferedImage drawnWithTheDefaultMask(String link) throws Exception {
+        BitMatrix modules = new QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 0, 0, Map.of(
+                EncodeHintType.CHARACTER_SET, "UTF-8", EncodeHintType.MARGIN, 2,
+                EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M));
+        int size = modules.getWidth() * 6;
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                image.setRGB(x, y, modules.get(x / 6, y / 6) ? 0x000000 : 0xFFFFFF);
+            }
+        }
+        return image;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ORD230", "ORD300", "ORD353"})
+    void dataThatLooksLikeACornerMarkerIsDrawnWithAnotherMask(String ref) throws Exception {
+        String link = "upi://pay?pa=shop@okaxis&pn=Tejes%20Store&tr=" + ref + "&am=499.00&cu=INR";
+
+        assertThatThrownBy(() -> decode(drawnWithTheDefaultMask(link)))
+                .as("this link shows the problem").isInstanceOf(NotFoundException.class);
+        for (int size : new int[] {150, 300, 800}) {
+            assertThat(decode(readPng(UpiQrGenerator.png(link, QrOptions.ofSize(size))))).isEqualTo(link);
+        }
+        assertThat(decode(renderSvg(UpiQrGenerator.svg(link, QrOptions.defaults()), 8))).isEqualTo(link);
+    }
+
+    @Test
+    void codesThatAlreadyScanLookTheSameAsIn010() throws Exception {
+        for (String link : EXAMPLE_LINKS) {
+            BufferedImage before = drawnWithTheDefaultMask(link);
+            BufferedImage now = readPng(UpiQrGenerator.png(link, QrOptions.ofSize(before.getWidth())));
+            for (int y = 0; y < now.getHeight(); y++) {
+                for (int x = 0; x < now.getWidth(); x++) {
+                    assertThat(now.getRGB(x, y) & 0xFFFFFF).isEqualTo(before.getRGB(x, y) & 0xFFFFFF);
+                }
+            }
+        }
     }
 
     // ---------- PNG: format ----------
