@@ -40,6 +40,7 @@ public class QrIvoWebAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public QrIvoController qrIvoController(QrIvo qrIvo, QrIvoProperties properties) {
-        return new QrIvoController(qrIvo, properties.getWeb().getMaxSize());
+        return new QrIvoController(qrIvo, properties.getWeb().getMaxSize(),
+                properties.getWeb().getAllowedPayees());
     }
 }

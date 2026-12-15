@@ -3,6 +3,9 @@ package io.github.tejes49.qrivo.spring;
 import io.github.tejes49.qrivo.core.QrOptions;
 import io.github.tejes49.qrivo.core.UpiValidator;
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
 import org.springframework.core.io.Resource;
@@ -16,26 +19,38 @@ import org.springframework.core.io.Resource;
 @ConfigurationProperties(prefix = "qr-ivo")
 public class QrIvoProperties {
 
-    /** Payee UPI ID (VPA) that receives every payment, e.g. shop@okaxis. Required. */
+    /**
+     * Payee UPI ID (VPA) that receives payments, e.g. shop@okaxis. Required, unless you use
+     * qr-ivo.payees. This payee has the ID "default".
+     */
     private String payeeVpa;
 
-    /** Payee name shown to the customer in their UPI app. Required. */
+    /** Payee name shown to the customer in their UPI app. Required with payee-vpa. */
     private String payeeName;
 
-    /** 4-digit merchant category code. Only for merchant UPI accounts. */
+    /** 4-digit merchant category code of the default payee. Only for merchant UPI accounts. */
     private String merchantCode;
 
     /**
-     * 2-digit UPI mode added to every link, e.g. 05 (secure intent). Required when links are signed.
+     * 2-digit UPI mode of the default payee's links, e.g. 05 (secure intent). Required when links are signed.
      * When set, every payment needs a transaction ref.
      */
     private String mode;
 
     /**
-     * 6-digit organisation ID added to every link. Required when links are signed. When set, every
+     * 6-digit organisation ID of the default payee. Required when links are signed. When set, every
      * payment needs a transaction ref.
      */
     private String orgId;
+
+    /**
+     * ID of the payee used when none is named. Defaults to "default", or to the only payee if there
+     * is just one.
+     */
+    private String defaultPayee;
+
+    /** Payees by ID, for apps that collect money for more than one. */
+    private Map<String, PayeeSettings> payees = new LinkedHashMap<>();
 
     /** Largest amount allowed in one payment, e.g. 100000.00. Unset means no limit. */
     private BigDecimal maxAmount;
@@ -114,7 +129,7 @@ public class QrIvoProperties {
     }
 
     /**
-     * Returns the UPI mode added to every link.
+     * Returns the UPI mode of the default payee.
      *
      * @return the UPI mode, or {@code null}
      */
@@ -123,7 +138,7 @@ public class QrIvoProperties {
     }
 
     /**
-     * Sets the UPI mode added to every link.
+     * Sets the UPI mode of the default payee.
      *
      * @param mode 2 digits, e.g. {@code 05}
      */
@@ -132,7 +147,7 @@ public class QrIvoProperties {
     }
 
     /**
-     * Returns the organisation ID added to every link.
+     * Returns the organisation ID of the default payee.
      *
      * @return the organisation ID, or {@code null}
      */
@@ -141,12 +156,48 @@ public class QrIvoProperties {
     }
 
     /**
-     * Sets the organisation ID added to every link.
+     * Sets the organisation ID of the default payee.
      *
      * @param orgId 6 digits
      */
     public void setOrgId(String orgId) {
         this.orgId = orgId;
+    }
+
+    /**
+     * Returns the ID of the default payee.
+     *
+     * @return the ID, or {@code null} if not set
+     */
+    public String getDefaultPayee() {
+        return defaultPayee;
+    }
+
+    /**
+     * Sets the ID of the default payee.
+     *
+     * @param defaultPayee an ID from {@code qr-ivo.payees} or your own payee registry
+     */
+    public void setDefaultPayee(String defaultPayee) {
+        this.defaultPayee = defaultPayee;
+    }
+
+    /**
+     * Returns the payees by ID.
+     *
+     * @return the payees; never {@code null}
+     */
+    public Map<String, PayeeSettings> getPayees() {
+        return payees;
+    }
+
+    /**
+     * Sets the payees by ID.
+     *
+     * @param payees the payees
+     */
+    public void setPayees(Map<String, PayeeSettings> payees) {
+        this.payees = payees != null ? payees : new LinkedHashMap<>();
     }
 
     /**
@@ -438,6 +489,182 @@ public class QrIvoProperties {
         }
     }
 
+    /** One payee ({@code qr-ivo.payees.<id>.*}). */
+    public static class PayeeSettings {
+
+        /** UPI ID that receives the money, e.g. shop@okaxis. Required. */
+        private String vpa;
+
+        /** Name shown to the customer in their UPI app. Required. */
+        private String name;
+
+        /** 4-digit merchant category code. */
+        private String merchantCode;
+
+        /** 2-digit UPI mode, e.g. 05. Required when links are signed. */
+        private String mode;
+
+        /** 6-digit organisation ID. Required when links are signed. */
+        private String orgId;
+
+        /** Merchant ID: letters and digits. */
+        private String merchantId;
+
+        /** Store ID: letters and digits. */
+        private String storeId;
+
+        /** Terminal ID: letters and digits. */
+        private String terminalId;
+
+        /** Creates empty payee settings. */
+        public PayeeSettings() {
+        }
+
+        /**
+         * Returns the UPI ID.
+         *
+         * @return the UPI ID, or {@code null} if not set
+         */
+        public String getVpa() {
+            return vpa;
+        }
+
+        /**
+         * Sets the UPI ID.
+         *
+         * @param vpa the UPI ID
+         */
+        public void setVpa(String vpa) {
+            this.vpa = vpa;
+        }
+
+        /**
+         * Returns the payee name.
+         *
+         * @return the payee name, or {@code null} if not set
+         */
+        public String getName() {
+            return name;
+        }
+
+        /**
+         * Sets the payee name.
+         *
+         * @param name the payee name
+         */
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        /**
+         * Returns the merchant category code.
+         *
+         * @return the merchant category code, or {@code null} if not set
+         */
+        public String getMerchantCode() {
+            return merchantCode;
+        }
+
+        /**
+         * Sets the merchant category code.
+         *
+         * @param merchantCode the merchant category code
+         */
+        public void setMerchantCode(String merchantCode) {
+            this.merchantCode = merchantCode;
+        }
+
+        /**
+         * Returns the UPI mode.
+         *
+         * @return the UPI mode, or {@code null} if not set
+         */
+        public String getMode() {
+            return mode;
+        }
+
+        /**
+         * Sets the UPI mode.
+         *
+         * @param mode the UPI mode
+         */
+        public void setMode(String mode) {
+            this.mode = mode;
+        }
+
+        /**
+         * Returns the organisation ID.
+         *
+         * @return the organisation ID, or {@code null} if not set
+         */
+        public String getOrgId() {
+            return orgId;
+        }
+
+        /**
+         * Sets the organisation ID.
+         *
+         * @param orgId the organisation ID
+         */
+        public void setOrgId(String orgId) {
+            this.orgId = orgId;
+        }
+
+        /**
+         * Returns the merchant ID.
+         *
+         * @return the merchant ID, or {@code null} if not set
+         */
+        public String getMerchantId() {
+            return merchantId;
+        }
+
+        /**
+         * Sets the merchant ID.
+         *
+         * @param merchantId the merchant ID
+         */
+        public void setMerchantId(String merchantId) {
+            this.merchantId = merchantId;
+        }
+
+        /**
+         * Returns the store ID.
+         *
+         * @return the store ID, or {@code null} if not set
+         */
+        public String getStoreId() {
+            return storeId;
+        }
+
+        /**
+         * Sets the store ID.
+         *
+         * @param storeId the store ID
+         */
+        public void setStoreId(String storeId) {
+            this.storeId = storeId;
+        }
+
+        /**
+         * Returns the terminal ID.
+         *
+         * @return the terminal ID, or {@code null} if not set
+         */
+        public String getTerminalId() {
+            return terminalId;
+        }
+
+        /**
+         * Sets the terminal ID.
+         *
+         * @param terminalId the terminal ID
+         */
+        public void setTerminalId(String terminalId) {
+            this.terminalId = terminalId;
+        }
+    }
+
     /**
      * Link signing settings ({@code qr-ivo.signing.*}). Signing only helps if this key is registered
      * with NPCI through your PSP or bank. qr-ivo does not issue keys.
@@ -563,6 +790,12 @@ public class QrIvoProperties {
         /** Largest QR size, in pixels, the endpoint will generate. */
         private int maxSize = 1000;
 
+        /**
+         * IDs the endpoint's "payee" parameter may name. Unset means every payee. Requests without
+         * the parameter always use the default payee.
+         */
+        private List<String> allowedPayees;
+
         /** Creates endpoint settings with default values. */
         public Web() {
         }
@@ -619,6 +852,24 @@ public class QrIvoProperties {
          */
         public void setMaxSize(int maxSize) {
             this.maxSize = maxSize;
+        }
+
+        /**
+         * Returns the payee IDs a request may name.
+         *
+         * @return the IDs, or {@code null} for every payee
+         */
+        public List<String> getAllowedPayees() {
+            return allowedPayees;
+        }
+
+        /**
+         * Sets the payee IDs a request may name.
+         *
+         * @param allowedPayees the IDs, or {@code null} for every payee
+         */
+        public void setAllowedPayees(List<String> allowedPayees) {
+            this.allowedPayees = allowedPayees;
         }
     }
 }

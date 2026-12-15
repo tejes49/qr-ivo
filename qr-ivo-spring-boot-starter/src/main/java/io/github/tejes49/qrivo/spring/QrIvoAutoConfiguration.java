@@ -1,5 +1,6 @@
 package io.github.tejes49.qrivo.spring;
 
+import io.github.tejes49.qrivo.core.PayeeRegistry;
 import io.github.tejes49.qrivo.core.UpiLinkBuilder;
 import io.github.tejes49.qrivo.core.UpiLinkSigner;
 import org.springframework.beans.factory.ObjectProvider;
@@ -9,16 +10,19 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.Lazy;
 
 /**
- * Creates the {@link QrIvo} bean when {@code qr-ivo.payee-vpa} is set.
+ * Creates the {@link QrIvo} bean when {@code qr-ivo.payee-vpa}, {@code qr-ivo.payees} or
+ * {@code qr-ivo.default-payee} is set.
  *
- * <p>Without a payee UPI ID, qr-ivo stays silent and creates nothing. Define your own
+ * <p>Without a configured payee, qr-ivo stays silent and creates nothing. Define your own
  * {@link QrIvo} bean to replace this one.
  */
 @AutoConfiguration
 @ConditionalOnClass(UpiLinkBuilder.class)
-@ConditionalOnProperty(prefix = "qr-ivo", name = "payee-vpa")
+@Conditional(OnPayeeConfiguredCondition.class)
 @EnableConfigurationProperties(QrIvoProperties.class)
 public class QrIvoAutoConfiguration {
 
@@ -45,12 +49,29 @@ public class QrIvoAutoConfiguration {
      *
      * @param properties the bound {@code qr-ivo.*} properties
      * @param signer     the {@link UpiLinkSigner} bean, if there is one; otherwise links are unsigned
+     * @param registry   the {@link PayeeRegistry} bean
      * @return the bean
      */
     @Bean
     @ConditionalOnMissingBean
-    public QrIvo qrIvo(QrIvoProperties properties, ObjectProvider<UpiLinkSigner> signer) {
+    public QrIvo qrIvo(QrIvoProperties properties, ObjectProvider<UpiLinkSigner> signer,
+            ObjectProvider<PayeeRegistry> registry) {
         // getIfAvailable, not getIfUnique: two signers must fail, not silently turn signing off.
-        return new QrIvo(properties, signer.getIfAvailable());
+        return new QrIvo(properties, signer.getIfAvailable(), () -> registry.getIfAvailable());
+    }
+
+    /**
+     * Looks payees up in {@code qr-ivo.payees}. Define your own {@link PayeeRegistry} bean to replace
+     * it, e.g. to load sellers from your database. Lazy, so it never fails an app that replaced the
+     * {@link QrIvo} bean.
+     *
+     * @param properties the bound {@code qr-ivo.*} properties
+     * @return the registry
+     */
+    @Bean
+    @Lazy
+    @ConditionalOnMissingBean
+    public PayeeRegistry qrIvoPayeeRegistry(QrIvoProperties properties) {
+        return new ConfigPayeeRegistry(properties);
     }
 }

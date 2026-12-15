@@ -163,6 +163,10 @@ Added in 0.2.0, all optional (details in PLAN-0.2-0.3.md, Phase 8):
 
 **Merchant params need `tr`:** if any of `mode`, `orgid`, `mid`, `msid` or `mtid` is set, `transactionRef` is required, in every limit profile.
 
+**Signed links need `mode`, `orgid` and `tr`:** `UpiLinkBuilder.build(payment, signer)` rejects a payment without `mode` or `orgid`, and those two make `tr` required. Signing is off by default; only use a key your PSP or bank has registered with NPCI.
+
+**Payees** (`Payee`, `PayeeRegistry`, both in core): a payee has an `id` (the app's own, never a UPI ID; 1–64 letters, digits, `.`, `-`, `_`), a `vpa`, a `name`, and optional `merchantCode`, `mode`, `orgId`, `merchantId`, `storeId`, `terminalId`, checked with the same rules as `UpiPayment`.
+
 ### Link-building rules
 1. Always put the params in this order: `pa`, `pn`, `mc`, `tid`, `tr`, `tn`, `am`, `mam`, `cu`, `url`, `mode`, `purpose`, `orgid`, `mid`, `msid`, `mtid`, `sign`. Skip any that are empty. `sign` is always last, so the signed part is everything before `&sign=`. 0.1.0-style payments must give byte-identical links.
 2. **Encoding:** encode values with `URLEncoder.encode(value, UTF_8)`, then replace `+` with `%20`. UPI apps expect `%20` for spaces, **not** `+`.
@@ -222,9 +226,13 @@ String svg = UpiQrGenerator.svg(link, QrOptions.ofSize(500));
 `application.yml`:
 ```yaml
 qr-ivo:
-  payee-vpa: shop@okaxis        # required
-  payee-name: Tejes Store       # required
+  payee-vpa: shop@okaxis        # required, unless payees is used; gets the id "default"
+  payee-name: Tejes Store       # required with payee-vpa
   merchant-code:                # optional, 4 digits
+  mode:                         # optional, 2 digits in quotes, e.g. "05"; required for signing
+  org-id:                       # optional, 6 digits in quotes; required for signing
+  signing:
+    private-key-location:       # optional, e.g. file:/etc/keys/upi.pem; unset = unsigned links
   limits:
     profile: default            # strict, default or lenient
     max-amount:                 # optional, e.g. 100000.00
@@ -237,7 +245,23 @@ qr-ivo:
     enabled: true               # turn off the /qr-ivo endpoints
     base-path: /qr-ivo
     max-size: 1000              # biggest QR the endpoint will make
+    allowed-payees:             # optional list of ids the payee param may name; unset = all
 ```
+
+Several payees (0.2.0), instead of or next to `payee-vpa`:
+```yaml
+qr-ivo:
+  default-payee: buildkart      # optional if there is a payee "default" or only one payee
+  payees:
+    buildkart:
+      vpa: ${BUILDKART_VPA}
+      name: BuildKart
+      merchant-code: "5211"     # also: mode, org-id, merchant-id, store-id, terminal-id
+    painter-ravi:
+      vpa: ${RAVI_VPA}
+      name: Ravi Painting Works
+```
+- Top-level `merchant-code`, `mode` and `org-id` belong to the `payee-vpa` payee. Without `payee-vpa` they fill in what the default payee leaves out. Other payees never inherit them.
 
 The `QrIvo` bean:
 ```java
@@ -256,6 +280,9 @@ byte[] png2 = qrIvo.qrPng(p);
 
 // No amount: the customer types it in their app
 String openLink = qrIvo.link(null, "Donation");
+
+// Another payee, by id. Unknown id → QrIvoException("Unknown payee 'x'")
+String raviLink = qrIvo.forPayee("painter-ravi").link(new BigDecimal("499"), "Painting");
 ```
 
 ### 6.3 REST endpoints (only if `spring-web` is on the classpath)
@@ -270,7 +297,7 @@ String openLink = qrIvo.link(null, "Donation");
 - Validation errors (bad amount, bad size/format, `QrIvoException`) → `400` with JSON `{"error":"...message...","errors":["...","..."]}`. All problems are reported together.
 - The `@ExceptionHandler` lives **inside** `QrIvoController` (never a global `@ControllerAdvice`), so qr-ivo never changes error handling for the rest of the user's app.
 - JSON is written by hand (no Jackson dependency), so the starter works the same on Spring Boot 3 (Jackson 2) and 4 (Jackson 3).
-- **There is no `pa` / payee param.** The payee always comes from config. (See Non-goals.)
+- **There is no UPI ID param.** `payee` (0.2.0) takes a known payee's **id** only; UPI IDs always come from config or the app's registry. (See Non-goals.) An unknown, blank or not-allowed id → `404` with the same JSON format. No `payee` param → the default payee.
 - Add headers `Cache-Control: no-store` (each payment QR is different) and `X-Content-Type-Options: nosniff`, on success and error responses.
 
 ---
@@ -280,13 +307,17 @@ String openLink = qrIvo.link(null, "Donation");
 - `QrIvoAutoConfiguration`:
   - `@AutoConfiguration`
   - `@ConditionalOnClass(UpiLinkBuilder.class)`
-  - `@ConditionalOnProperty(prefix = "qr-ivo", name = "payee-vpa")`: if the user hasn't set a UPI ID, qr-ivo stays silent and creates nothing.
+  - `@Conditional(OnPayeeConfiguredCondition.class)`: active if `qr-ivo.payee-vpa`, `qr-ivo.payees` or `qr-ivo.default-payee` is set. Otherwise qr-ivo stays silent and creates nothing.
   - `@EnableConfigurationProperties(QrIvoProperties.class)`
   - The `QrIvo` bean is `@ConditionalOnMissingBean` so users can replace it.
+  - `PayeeRegistry` (default: `ConfigPayeeRegistry`) and `UpiLinkSigner` (only with `qr-ivo.signing.private-key-location`) are also `@ConditionalOnMissingBean`. An app's own `PayeeRegistry` becomes the only source for `forPayee(id)` and the `payee` param. The default payee still comes from config if it's defined there, otherwise from that registry at startup.
 - `QrIvoWebAutoConfiguration`:
   - `@ConditionalOnWebApplication(type = SERVLET)`
   - `@ConditionalOnProperty(prefix = "qr-ivo.web", name = "enabled", matchIfMissing = true)`
-- Bad config (e.g. an invalid UPI ID) must **fail at startup** with a clear message, not later at runtime. This is done **without** Bean Validation (no `@Validated`, no `spring-boot-starter-validation`): when the `QrIvo` bean is created, it checks the configured payee (and merchant code, limits) with the core `UpiValidator` and throws `QrIvoException`, which stops the context from starting. One set of rules, in core, used everywhere.
+- Bad config (e.g. an invalid UPI ID) must **fail at startup** with a clear message, not later at runtime. This is done **without** Bean Validation (no `@Validated`, no `spring-boot-starter-validation`): when the `QrIvo` bean is created, it checks every configured payee (and the limits) with the core `UpiValidator` and throws `QrIvoException`, which stops the context from starting. One set of rules, in core, used everywhere.
+  - Errors name the property, e.g. `qr-ivo.payees.painter-ravi.vpa: ...`.
+  - With signing on, every configured payee must have a `mode` and an `org-id`.
+  - Payees from an app's own registry are checked when they're looked up. A bad one is a server error (`500`), not a `400`.
 - Register both classes in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
 - Add `spring-boot-configuration-processor` (optional) so IntelliJ / VS Code auto-complete `qr-ivo.*` in application.yml.
 

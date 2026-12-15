@@ -1,5 +1,7 @@
 package io.github.tejes49.qrivo.spring;
 
+import io.github.tejes49.qrivo.core.Payee;
+import io.github.tejes49.qrivo.core.PayeeRegistry;
 import io.github.tejes49.qrivo.core.QrIvoException;
 import io.github.tejes49.qrivo.core.QrOptions;
 import io.github.tejes49.qrivo.core.UpiLinkBuilder;
@@ -10,17 +12,21 @@ import io.github.tejes49.qrivo.core.UpiValidator;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.springframework.core.io.Resource;
 
 /**
- * The main qr-ivo bean: UPI payment links and QR codes for the payee in {@code qr-ivo.*} config.
+ * The main qr-ivo bean: UPI payment links and QR codes for the default payee in {@code qr-ivo.*}
+ * config. Use {@link #forPayee(String)} for any other payee.
  *
  * <pre>{@code
  * String link = qrIvo.link(new BigDecimal("499"), "Order 123");
  * byte[] png  = qrIvo.qrPng(new BigDecimal("499"), "Order 123");
  * String open = qrIvo.link(null, "Donation"); // customer types the amount
+ * String ravi = qrIvo.forPayee("painter-ravi").link(new BigDecimal("499"), "Painting");
  * }</pre>
  *
  * <p>Config is checked once, in the constructor: if anything is wrong, a {@link QrIvoException}
@@ -29,13 +35,10 @@ import org.springframework.core.io.Resource;
  */
 public class QrIvo {
 
-    private static final String PREFIX = "qr-ivo.";
+    static final String PREFIX = "qr-ivo.";
 
-    private final String payeeVpa;
-    private final String payeeName;
-    private final String merchantCode;
-    private final String mode;
-    private final String orgId;
+    private final Payee payee;
+    private final PayeeRegistry registry;
     private final UpiValidator.Limits limits;
     private final QrOptions qrOptions;
     private final UpiLinkSigner signer; // null = links are not signed
@@ -53,7 +56,7 @@ public class QrIvo {
 
     /**
      * Creates the bean from configuration with an explicit signer, validating every value. With a
-     * signer, {@code qr-ivo.mode} and {@code qr-ivo.org-id} are required.
+     * signer, every configured payee needs a mode and an org ID.
      *
      * <p><b>Warning:</b> Only enable signing with a key your PSP or bank has registered with NPCI.
      * A signature from an unregistered key can make UPI apps warn about or block the payment,
@@ -64,19 +67,31 @@ public class QrIvo {
      * @throws QrIvoException listing every invalid property, by name
      */
     public QrIvo(QrIvoProperties properties, UpiLinkSigner signer) {
+        this(properties, signer, (PayeeRegistry) null);
+    }
+
+    /**
+     * Creates the bean from configuration with an explicit signer and payee registry, validating
+     * every configured value.
+     *
+     * @param properties the bound {@code qr-ivo.*} properties; its signing settings are ignored
+     * @param signer     signs every link, or {@code null} for unsigned links
+     * @param registry   where {@link #forPayee(String)} looks payees up, or {@code null} for the
+     *                   configured payees
+     * @throws QrIvoException listing every invalid property, by name
+     */
+    public QrIvo(QrIvoProperties properties, UpiLinkSigner signer, PayeeRegistry registry) {
+        this(properties, signer, () -> registry);
+    }
+
+    /** Asks for the registry only once the config is known to be valid, so all errors come together. */
+    QrIvo(QrIvoProperties properties, UpiLinkSigner signer, Supplier<PayeeRegistry> registrySource) {
         List<String> errors = new ArrayList<>();
         List<String> limitErrors = new ArrayList<>();
         UpiValidator.Limits resolved = resolveLimits(properties, limitErrors);
-        prefixed(errors, "payee-vpa", UpiValidator.payeeVpaErrors(properties.getPayeeVpa()));
-        prefixed(errors, "payee-name",
-                UpiValidator.payeeNameErrors(properties.getPayeeName(), resolved));
-        prefixed(errors, "merchant-code", UpiValidator.merchantCodeErrors(properties.getMerchantCode()));
-        prefixed(errors, "mode", UpiValidator.modeErrors(properties.getMode()));
-        prefixed(errors, "org-id", UpiValidator.orgIdErrors(properties.getOrgId()));
-        if (signer != null) {
-            requireForSigning(errors, "mode", properties.getMode(), "a 2-digit mode, e.g. 05");
-            requireForSigning(errors, "org-id", properties.getOrgId(), "your 6-digit organisation ID");
-        }
+        String defaultId = PayeeConfig.defaultId(properties, errors);
+        Map<String, Payee> configured =
+                PayeeConfig.read(properties, defaultId, resolved, signer != null, errors);
         errors.addAll(limitErrors);
 
         QrIvoProperties.Qr qr = properties.getQr();
@@ -84,18 +99,82 @@ public class QrIvo {
         check(errors, "qr.margin", () -> QrOptions.defaults().withMargin(qr.getMargin()));
         check(errors, "qr.error-correction",
                 () -> QrOptions.defaults().withErrorCorrection(qr.getErrorCorrection()));
+        throwIfAny(errors);
 
-        if (!errors.isEmpty()) {
-            throw new QrIvoException("Invalid qr-ivo configuration", errors);
-        }
-        this.payeeVpa = properties.getPayeeVpa();
-        this.payeeName = properties.getPayeeName();
-        this.merchantCode = properties.getMerchantCode();
-        this.mode = properties.getMode();
-        this.orgId = properties.getOrgId();
+        PayeeRegistry custom = registrySource.get();
+        this.registry = custom != null ? custom : new ConfigPayeeRegistry(configured);
         this.limits = resolved;
         this.signer = signer;
         this.qrOptions = new QrOptions(qr.getSize(), qr.getMargin(), qr.getErrorCorrection());
+        this.payee = configured.containsKey(defaultId)
+                ? configured.get(defaultId) : defaultFromRegistry(properties, defaultId);
+    }
+
+    /** The same settings, for another payee. */
+    private QrIvo(QrIvo base, Payee payee) {
+        this.payee = payee;
+        this.registry = base.registry;
+        this.limits = base.limits;
+        this.signer = base.signer;
+        this.qrOptions = base.qrOptions;
+    }
+
+    private Payee defaultFromRegistry(QrIvoProperties properties, String defaultId) {
+        List<String> errors = new ArrayList<>();
+        Optional<Payee> found = registry.find(defaultId);
+        if (found.isPresent()) {
+            prefixed(errors, "default-payee", registryPayeeErrors(found.get()));
+            PayeeConfig.rejectUnusedTopLevel(properties, errors);
+        } else {
+            errors.add(PREFIX + "default-payee: Unknown payee '" + defaultId + "'");
+        }
+        throwIfAny(errors);
+        return found.get();
+    }
+
+    // ---- Other payees ----
+
+    /**
+     * Returns a {@code QrIvo} for another payee, with the same limits, QR options and signer.
+     * Cheap: call it for every payment, so changes in your own {@link PayeeRegistry} are picked up.
+     *
+     * @param id the payee's ID, from {@code qr-ivo.payees} or your {@link PayeeRegistry}
+     * @return links and QR codes for that payee
+     * @throws QrIvoException if there is no such payee, or your registry returned one that breaks the
+     *                        limits or lacks what signing needs
+     */
+    public QrIvo forPayee(String id) {
+        return findPayee(id).orElseThrow(() -> new QrIvoException("Unknown payee '" + id + "'"));
+    }
+
+    /**
+     * Like {@link #forPayee(String)}, but returns empty if there is no such payee.
+     *
+     * @param id the payee's ID
+     * @return links and QR codes for that payee, or empty
+     * @throws QrIvoException if your registry returned a payee that breaks the limits or lacks what
+     *                        signing needs
+     */
+    public Optional<QrIvo> findPayee(String id) {
+        if (id == null || id.isBlank()) {
+            return Optional.empty();
+        }
+        return registry.find(id).map(found -> {
+            List<String> errors = registryPayeeErrors(found);
+            if (!errors.isEmpty()) {
+                throw new QrIvoException("Invalid payee '" + id + "'", errors);
+            }
+            return new QrIvo(this, found);
+        });
+    }
+
+    /** Payees from an app's own registry can't be checked at startup, so they are checked when used. */
+    private List<String> registryPayeeErrors(Payee found) {
+        List<String> errors = new ArrayList<>(UpiValidator.payeeErrors(found, limits));
+        if (signer != null && (found.mode() == null || found.orgId() == null)) {
+            errors.add("Signed links need mode (e.g. 05) and orgid");
+        }
+        return errors;
     }
 
     // ---- Quick methods: payee from config, just amount + note ----
@@ -139,25 +218,29 @@ public class QrIvo {
     // ---- Full control ----
 
     /**
-     * Starts a payment with the payee, merchant code, mode, org ID and limits from config already set.
-     * If a mode or org ID is configured (always the case with signing), a transaction ref is required,
-     * so use this instead of the quick amount-and-note methods.
+     * Starts a payment with everything known about the payee, and the limits, already set. If the
+     * payee has a mode, org ID, merchant ID, store ID or terminal ID (always the case with signing), a
+     * transaction ref is required, so use this instead of the quick amount-and-note methods.
      *
      * @return a builder; set amount, note, transaction ref, then call {@code build()}
      */
     public UpiPayment.Builder payment() {
         return UpiPayment.builder()
-                .payeeVpa(payeeVpa)
-                .payeeName(payeeName)
-                .merchantCode(merchantCode)
-                .mode(mode)
-                .orgId(orgId)
+                .payeeVpa(payee.vpa())
+                .payeeName(payee.name())
+                .merchantCode(payee.merchantCode())
+                .mode(payee.mode())
+                .orgId(payee.orgId())
+                .merchantId(payee.merchantId())
+                .storeId(payee.storeId())
+                .terminalId(payee.terminalId())
                 .limits(limits);
     }
 
     /**
      * Builds the link for a payment, after checking it against the configured limits. The link is
-     * signed if a {@link UpiLinkSigner} is configured.
+     * signed if a {@link UpiLinkSigner} is configured. The money goes to the payee in {@code payment},
+     * so build it with {@link #payment()} of the same {@code QrIvo}.
      *
      * @param payment the payment, usually from {@link #payment()}
      * @return the payment link
@@ -237,12 +320,6 @@ public class QrIvo {
         return payment().amount(amount).note(note).build();
     }
 
-    private static void requireForSigning(List<String> errors, String property, String value, String expected) {
-        if (value == null || value.isBlank()) {
-            errors.add(PREFIX + property + ": required because links are signed; expected " + expected);
-        }
-    }
-
     private static UpiLinkSigner signerFrom(QrIvoProperties properties) {
         Resource location = properties.getSigning().getPrivateKeyLocation();
         return location != null ? SigningKeyLoader.load(location) : null;
@@ -253,7 +330,7 @@ public class QrIvo {
      * most specific setting wins. Each value is applied on its own so every error names its property.
      */
     @SuppressWarnings("deprecation") // the 0.1.0 properties must keep working
-    private static UpiValidator.Limits resolveLimits(QrIvoProperties properties, List<String> errors) {
+    static UpiValidator.Limits resolveLimits(QrIvoProperties properties, List<String> errors) {
         QrIvoProperties.Limits config = properties.getLimits();
         UpiValidator.Limits limits = config.getProfile().toLimits();
         limits = override(errors, "max-amount", limits, properties.getMaxAmount(),
@@ -292,7 +369,13 @@ public class QrIvo {
         }
     }
 
-    private static void prefixed(List<String> errors, String property, List<String> messages) {
+    private static void throwIfAny(List<String> errors) {
+        if (!errors.isEmpty()) {
+            throw new QrIvoException("Invalid qr-ivo configuration", errors);
+        }
+    }
+
+    static void prefixed(List<String> errors, String property, List<String> messages) {
         messages.forEach(m -> errors.add(PREFIX + property + ": " + m));
     }
 

@@ -64,6 +64,7 @@ public final class UpiValidator {
     private static final Pattern MERCHANT_CODE_PATTERN = Pattern.compile("^[0-9]{4}$");
     private static final Pattern TWO_DIGITS = Pattern.compile("^[0-9]{2}$");
     private static final Pattern SIX_DIGITS = Pattern.compile("^[0-9]{6}$");
+    private static final Pattern PAYEE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
     private static final Pattern ALPHANUMERIC = Pattern.compile("^[A-Za-z0-9]+$");
 
     private static final int LENIENT_NOTE_MAX_LENGTH = 80;
@@ -445,6 +446,52 @@ public final class UpiValidator {
     public static List<String> terminalIdErrors(String terminalId, Limits limits) {
         List<String> errors = new ArrayList<>();
         checkId("Terminal ID", terminalId, orDefaults(limits).merchantIdMaxLength(), errors);
+        return errors;
+    }
+
+    /**
+     * Checks only a payee's own ID (not a UPI ID).
+     *
+     * @param id the ID to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> payeeIdErrors(String id) {
+        if (isBlank(id)) {
+            return List.of("Payee ID must not be blank");
+        }
+        if (!PAYEE_ID_PATTERN.matcher(id).matches()) {
+            return List.of("Payee ID '" + id + "' must be 1 to 64 letters, digits, '.', '-' or '_'");
+        }
+        return List.of();
+    }
+
+    /**
+     * Returns every problem with a payee, without throwing.
+     *
+     * @param payee  the payee to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if the payee is valid
+     */
+    public static List<String> payeeErrors(Payee payee, Limits limits) {
+        if (payee == null) {
+            return List.of("Payee must not be null");
+        }
+        return payeeErrors(payee.id(), payee.vpa(), payee.name(), payee.merchantCode(), payee.mode(),
+                payee.orgId(), payee.merchantId(), payee.storeId(), payee.terminalId(), limits);
+    }
+
+    static List<String> payeeErrors(String id, String vpa, String name, String merchantCode, String mode,
+                                    String orgId, String merchantId, String storeId, String terminalId,
+                                    Limits limits) {
+        List<String> errors = new ArrayList<>(payeeIdErrors(id));
+        errors.addAll(payeeVpaErrors(vpa));
+        errors.addAll(payeeNameErrors(name, limits));
+        errors.addAll(merchantCodeErrors(merchantCode));
+        errors.addAll(modeErrors(mode));
+        errors.addAll(orgIdErrors(orgId));
+        errors.addAll(merchantIdErrors(merchantId, limits));
+        errors.addAll(storeIdErrors(storeId, limits));
+        errors.addAll(terminalIdErrors(terminalId, limits));
         return errors;
     }
 
