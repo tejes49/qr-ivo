@@ -365,6 +365,52 @@ Lengths count Unicode code points, not UTF-8 bytes, so Hindi or Tamil text isn't
 Each QR module gets at least 2 pixels, so a very long name or note needs a bigger `size`;
 the error message tells you the minimum.
 
+## Matching bank statements (from 0.3.0)
+
+> Not released yet. It will be in the new module `qr-ivo-payments`.
+
+If customers pay straight to your UPI ID, without a gateway, qr-ivo can look for their payments in a CSV
+statement that you download from your bank. Every payment request has its own reference, which is sent in the
+note; qr-ivo searches for it in each credit line and compares the amount.
+
+```java
+// Give a daily statement time to arrive: a payment found after the expiry always needs review.
+PaymentService payments = PaymentService.builder(store, payees).expiry(Duration.ofDays(3)).build();
+StatementReconciler reconciler = new StatementReconciler(payments);
+
+StatementMapping mapping = StatementMapping.builder()
+        .skipRows(1)                                // headings
+        .dateColumn(1).dateFormat("dd/MM/yyyy")     // columns are counted from 1
+        .narrationColumn(2)
+        .amountColumn(5)                            // money coming in
+        .build();
+
+// Step 1: only read. Nothing changes, so you can show the report to an admin first.
+ReconciliationReport report = reconciler.reconcile(inputStream, mapping);
+
+// Step 2: store it, once the admin agrees.
+for (ReconciledLine line : report.lines(ReconciledLine.Result.MATCHED)) {
+    reconciler.confirm(line);       // only the matches the admin accepted: PAID
+}
+reconciler.apply(report);           // late, wrong or double payments: NEEDS_REVIEW
+```
+
+`apply` also takes a list, to store only some lines. Applying the same report twice, or an overlapping
+statement, is safe: each line is recorded once.
+
+- **Check a real statement of your bank first.** Every bank writes the narration differently, and some cut the
+  note or leave it out. Make a ₹1 payment and check that the whole reference is in the CSV file. If it isn't,
+  this can't work with that bank.
+- **No guessing.** A reference that is cut, or split over two lines, is `UNMATCHED`.
+- **An admin decides.** `apply` leaves matches alone, unless you create the reconciler with `autoConfirm` set to
+  `true`; then it marks them as `PAID` and you don't need `confirm`.
+- **Problems never become `PAID`.** Late payments, wrong amounts and double payments only get a review. The
+  request becomes `NEEDS_REVIEW`; one that was already paid or cancelled keeps its status.
+- **Protect the upload.** qr-ivo has no upload endpoint on purpose: whoever can upload a statement can make
+  orders count as paid. Put yours behind your admin login.
+- **Look at the report before you apply it**, also at `report.problems()`, the rows that couldn't be read. Many
+  problems or wrong amounts mean that the mapping is wrong.
+
 ## Important limits
 
 - **qr-ivo does not confirm payments.** A UPI QR code only *asks* the customer's app to pay.

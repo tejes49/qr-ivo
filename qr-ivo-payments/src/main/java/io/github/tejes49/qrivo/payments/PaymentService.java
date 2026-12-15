@@ -279,6 +279,15 @@ public final class PaymentService {
                 });
     }
 
+    Optional<PaymentRequest> findByReference(String reference) {
+        return store.findByReference(reference);
+    }
+
+    /** What {@link #markPaid} would find wrong with this payment right now. Changes nothing. */
+    PaymentReview.Reason problemWith(PaymentRequest current, BigDecimal paidAmount) {
+        return problemWith(current, paidAmount, now());
+    }
+
     /** Why this payment can't be accepted automatically, or {@code null} if it can. */
     private static PaymentReview.Reason problemWith(PaymentRequest current, BigDecimal paidAmount,
                                                     Instant now) {
