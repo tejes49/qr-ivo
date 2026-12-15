@@ -3,6 +3,8 @@
 All notable changes to qr-ivo. Versions follow [Semantic Versioning](https://semver.org/); while the
 version starts with `0.`, public 0.1.0 APIs and properties are deprecated rather than removed.
 
+## 0.3.0 (unreleased)
+
 ## 0.2.0 (2026-12-15)
 
 Merchant links, configurable limits, signed links and several payees. Configuration from 0.1.0 keeps
