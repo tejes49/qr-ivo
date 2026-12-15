@@ -252,18 +252,19 @@ qr-ivo:
   payments:
     enabled: true
     store: jdbc                 # memory | jdbc
-    expiry: 30m
+    expiry: 35m                 # must be longer than razorpay.close-by
     reference-prefix: BK
   razorpay:
     enabled: true
     key-id: ${RAZORPAY_KEY_ID}
     key-secret: ${RAZORPAY_KEY_SECRET}
     webhook-secret: ${RAZORPAY_WEBHOOK_SECRET}
-    close-by: 30m               # max 2h
+    close-by: 30m               # 3m to 2h
     poll-interval: 2m           # fallback if a webhook is missed
 ```
 - Secrets only from environment variables or a secret store. A test checks no committed `.yml` contains a real-looking key.
 - `razorpay.enabled=true` with any secret missing → startup fails, naming the property (never printing a secret).
+- **Expiry rule:** with Razorpay enabled, `qr-ivo.payments.expiry` must be longer than `qr-ivo.razorpay.close-by`. Otherwise startup fails, naming both properties and their values. A customer can pay in the QR's last second, and the webhook arrives a little later; the request must still be `PENDING` then. The defaults (35 and 30 minutes) leave 5 minutes. `PaymentService`'s own default is 30 minutes, so the starter must always pass its value.
 
 ### Beans
 - `PaymentService`, `ReferenceGenerator`, `PaymentStore` (memory or JDBC), `RazorpayGateway` (only if enabled), `StatementReconciler`.
@@ -271,6 +272,7 @@ qr-ivo:
   - `note` (nullable, up to 500 chars): the app's full note, not the shortened one in the link.
   - `notified_at` (nullable).
   - The pending notification, all null when nothing is pending: `pending_events` (e.g. `PAID,NEEDS_REVIEW`), `notify_attempts`, `next_notify_at`. Index `next_notify_at` for `findNotificationsDue(now)`. `next_notify_at` is also null after the last attempt, while `pending_events` stays set.
+  - The gateway's QR code (`GatewayQr`), all null when there is none: `gateway_qr_id` (up to 100 chars), `gateway_qr_content` (the `upi://` link, up to 2000 chars), `gateway_qr_image_url` (up to 2000 chars), `gateway_qr_closes_at` (Razorpay's `close_by`). When there is one, the id, the closing time and at least one of content and image URL are set.
   - Reviews go in a second table, `qr_ivo_payment_review`: `payment_id` (foreign key), `position` (keeps them oldest first), `reason`, `source`, `external_id`, `paid_amount`, `recorded_at`. Primary key (`payment_id`, `position`).
   - Ship `schema-h2.sql`, `schema-postgresql.sql`, `schema-mysql.sql`. Don't auto-run them; document how (Flyway/Liquibase or `spring.sql.init`).
 - `transition(...)` = one `UPDATE ... WHERE id = ? AND status = ? AND version = ?`; 0 rows updated = someone else won. New review rows are inserted in the **same transaction**, and only if that `UPDATE` changed a row.
@@ -281,19 +283,24 @@ qr-ivo:
 ### Endpoints
 | Method + path | What | Notes |
 |---|---|---|
-| `GET {base}/payments/{id}/qr` | QR image for an existing request | `404` if unknown, `410` if expired/cancelled |
+| `GET {base}/payments/{id}/qr` | QR image for an existing request | `404` if unknown, `410` if expired/cancelled. With Razorpay enabled, see the rule below |
 | `GET {base}/payments/{id}/status` | `{"status":"PENDING"}` | Nothing else: no amount, no payee, no order id |
 | `POST {base}/webhooks/razorpay` | Razorpay webhook | Reads the **raw body**; responds fast (< 5 s); `400` on bad signature |
 
+- **With Razorpay enabled, show only the Razorpay QR.** The link from `PaymentService.create` pays the UPI ID directly, so Razorpay never sees that payment and no webhook comes. The `/qr` endpoint, the sample and the README must never show that link or a QR made from it.
+  - `gateway_qr_content` is set → draw the QR from it. Only the image URL is set → redirect (`302`) to it.
+  - No Razorpay QR yet (e.g. the API call failed) → `503` with the usual error JSON. Never fall back to the direct link.
+  - The Razorpay QR has closed but the request is still `PENDING` (the 5 minutes above) → `410`.
 - **No endpoint creates payments.** The app calls `paymentService.create(orderId, amount, payeeId)` in its own checkout code, using the price from its own database.
 - **No endpoint confirms payments manually.** The app calls `confirmManually` behind its own admin login.
 - `{id}` is the random id, never the order id or the reference.
 - Same headers and error format as 0.1.0. The exception handler stays local to qr-ivo's controllers.
 
 ### Tests
-- Memory and JDBC (H2) stores pass the **same** contract test suite, including `note`, `notifiedAt`, the pending notification and several reviews surviving a round trip.
+- Memory and JDBC (H2) stores pass the **same** contract test suite, including `note`, `notifiedAt`, the pending notification, the gateway QR (content only, image URL only, both, none) and several reviews surviving a round trip.
 - A listener that throws once is called again by the scheduler, and `notified_at` is then set in the database.
-- Startup failures for missing secrets.
+- Startup failures for missing secrets, and for an expiry equal to or shorter than `close-by`. Without Razorpay, a short expiry is fine.
+- With Razorpay enabled, `/qr` gives the Razorpay QR (scan it back and compare with `gateway_qr_content`), redirects when there is only an image URL, and gives `503` without a Razorpay QR, never the direct link.
 - Webhook endpoint with a real HMAC; a bad signature → 400, nothing changes.
 - Events fire at least once, after commit; listeners must be idempotent.
 - Expiry job closes the Razorpay QR (WireMock).
@@ -303,14 +310,29 @@ qr-ivo:
 ## Phase 16: Sample checkout + real test
 
 - `qr-ivo-sample` gets a "BuildKart demo checkout": a fake cart (e.g. 2 bags of cement), a Pay button, a QR page that polls `/status` every 3 s and shows "Paid ✓".
-- Real test in **Razorpay test mode**:
-  1. Test keys from the Razorpay dashboard, set as environment variables.
-  2. Expose the local app with a tunnel (ngrok or cloudflared) and add the webhook URL + a webhook secret in the dashboard (test mode).
-  3. Check the Razorpay QR Codes prerequisites; the feature may need to be activated on the account.
-  4. Pay using Razorpay's test-mode flow, and check the order turns PAID via the webhook.
-  5. Stop the tunnel, restart, and check the polling fallback picks up a payment whose webhook was missed.
+- Testing has three layers, because **a test-mode QR can't be scanned**: Razorpay says only Live Mode QR codes can be ([QR Codes FAQ](https://razorpay.com/docs/payments/qr-codes/faqs)).
+
+**Layer 1: simulated webhook** (no Razorpay account or tunnel needed)
+- A dev-only helper in `qr-ivo-sample` sends a correctly signed `qr_code.credited` request to the local app's `/webhooks/razorpay`, over real HTTP. It signs the raw body with the **test** webhook secret from the environment and puts the request's reference in the QR's `notes`, as Razorpay does. It needs no Razorpay QR, so fake API keys are enough.
+- **Never enabled by default, never in a production profile.** It exists only with the Spring profile `dev` **and** its own property set to `true`. The app refuses to start if it's on together with a `prod`/`production` profile or a `rzp_live_` key. It only ever calls `localhost`, and it's never in a published module.
+- Check: right amount → `PAID` and the page shows "Paid ✓"; the same webhook twice → paid once; wrong amount → needs review; wrong signature → `400`, nothing changes.
+
+**Layer 2: Razorpay test mode** (real API, no money)
+1. Set the test keys (`rzp_test_...`) as environment variables. QR Codes may have to be activated by Razorpay support first, and so may the `image_content` field.
+2. Create, fetch and close a QR through the API. Check the fields against what our client expects, above all `image_content`, `close_by` and `notes`.
+3. Try a test payment. Razorpay documents no test route or dashboard button for QR Codes. The closest is the [BharatQR test route](https://razorpay.com/docs/payments/payment-methods/bharatqr/testing): `POST /v1/bharatqr/pay/test` with `reference` (a `qr_...` id), `amount` in paise and `method: upi`. It's documented for BharatQR codes only, so it may not accept ours. Call it by hand with `curl`, never from the library.
+   - It works → check that `qr_code.credited` arrives through the tunnel and the order turns `PAID`. Save the body, without personal data, as a test fixture.
+   - It doesn't → write that down here and rely on layers 1 and 3.
+
+**Layer 3: ₹1 in live mode** (only after the account **and** QR Codes are activated)
+1. Set live keys and a separate live webhook secret as environment variables, with the layer 1 helper off. Add the webhook URL in the dashboard's live mode.
+2. Pay a ₹1 order by scanning the Razorpay QR with a real UPI app. The order turns `PAID` through the webhook, with no human step.
+3. Stop the tunnel, pay a second ₹1 order, and check the polling fallback marks it `PAID`.
+4. Remove the live webhook and the live keys from the machine afterwards.
+
+- **Tunnel** (layers 2 and 3): use **zrok**, which [Razorpay recommends](https://razorpay.com/docs/webhooks/validate-test). Don't use ngrok: Razorpay blocks `ngrok.io` and several other tunnels. cloudflared is the second choice; Razorpay's page doesn't mention it, so check that a webhook arrives before relying on it.
 - Reconciliation demo: upload a sample statement CSV on an admin page (demo-only login).
-- ✅ **Done when:** a test-mode payment marks the demo order PAID with no human step.
+- ✅ **Done when:** layer 1 marks the demo order `PAID` with no human step, and create, fetch and close work in layer 2. Layer 3 stays open until Razorpay activates the account and QR Codes.
 
 ## Phase 17: Release 0.3.0
 
