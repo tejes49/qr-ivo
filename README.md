@@ -31,11 +31,11 @@ Coming from 0.1.0? See [Upgrading from 0.1.0](#upgrading-from-010) and the [chan
 <dependency>
     <groupId>io.github.tejes49</groupId>
     <artifactId>qr-ivo-spring-boot-starter</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
-Gradle: `implementation("io.github.tejes49:qr-ivo-spring-boot-starter:0.1.0")`
+Gradle: `implementation("io.github.tejes49:qr-ivo-spring-boot-starter:0.2.0")`
 
 > **Note:** the `/qr-ivo` endpoints need `spring-boot-starter-web` in your app; the `QrIvo` bean works without it.
 
@@ -138,7 +138,7 @@ Use `qr-ivo-core` directly. Its only dependency is ZXing core.
 <dependency>
     <groupId>io.github.tejes49</groupId>
     <artifactId>qr-ivo-core</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
