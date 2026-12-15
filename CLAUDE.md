@@ -225,8 +225,10 @@ qr-ivo:
   payee-vpa: shop@okaxis        # required
   payee-name: Tejes Store       # required
   merchant-code:                # optional, 4 digits
-  max-amount:                   # optional, e.g. 100000.00
-  note-max-length: 50           # optional
+  limits:
+    profile: default            # strict, default or lenient
+    max-amount:                 # optional, e.g. 100000.00
+    note-max-length: 50         # optional, overrides the profile
   qr:
     size: 300
     margin: 2

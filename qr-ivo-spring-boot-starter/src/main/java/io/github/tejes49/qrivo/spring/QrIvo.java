@@ -3,6 +3,7 @@ package io.github.tejes49.qrivo.spring;
 import io.github.tejes49.qrivo.core.QrIvoException;
 import io.github.tejes49.qrivo.core.QrOptions;
 import io.github.tejes49.qrivo.core.UpiLinkBuilder;
+import io.github.tejes49.qrivo.core.UpiLinkSigner;
 import io.github.tejes49.qrivo.core.UpiPayment;
 import io.github.tejes49.qrivo.core.UpiQrGenerator;
 import io.github.tejes49.qrivo.core.UpiValidator;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import org.springframework.core.io.Resource;
 
 /**
  * The main qr-ivo bean: UPI payment links and QR codes for the payee in {@code qr-ivo.*} config.
@@ -32,16 +34,36 @@ public class QrIvo {
     private final String payeeVpa;
     private final String payeeName;
     private final String merchantCode;
+    private final String mode;
+    private final String orgId;
     private final UpiValidator.Limits limits;
     private final QrOptions qrOptions;
+    private final UpiLinkSigner signer; // null = links are not signed
 
     /**
-     * Creates the bean from configuration, validating every value.
+     * Creates the bean from configuration, validating every value. Links are signed if
+     * {@code qr-ivo.signing.private-key-location} is set.
      *
      * @param properties the bound {@code qr-ivo.*} properties
      * @throws QrIvoException listing every invalid property, by name
      */
     public QrIvo(QrIvoProperties properties) {
+        this(properties, signerFrom(properties));
+    }
+
+    /**
+     * Creates the bean from configuration with an explicit signer, validating every value. With a
+     * signer, {@code qr-ivo.mode} and {@code qr-ivo.org-id} are required.
+     *
+     * <p><b>Warning:</b> Only enable signing with a key your PSP or bank has registered with NPCI.
+     * A signature from an unregistered key can make UPI apps warn about or block the payment,
+     * which is worse than an unsigned link. Signing is off by default.
+     *
+     * @param properties the bound {@code qr-ivo.*} properties; its signing settings are ignored
+     * @param signer     signs every link, or {@code null} for unsigned links
+     * @throws QrIvoException listing every invalid property, by name
+     */
+    public QrIvo(QrIvoProperties properties, UpiLinkSigner signer) {
         List<String> errors = new ArrayList<>();
         List<String> limitErrors = new ArrayList<>();
         UpiValidator.Limits resolved = resolveLimits(properties, limitErrors);
@@ -49,6 +71,12 @@ public class QrIvo {
         prefixed(errors, "payee-name",
                 UpiValidator.payeeNameErrors(properties.getPayeeName(), resolved));
         prefixed(errors, "merchant-code", UpiValidator.merchantCodeErrors(properties.getMerchantCode()));
+        prefixed(errors, "mode", UpiValidator.modeErrors(properties.getMode()));
+        prefixed(errors, "org-id", UpiValidator.orgIdErrors(properties.getOrgId()));
+        if (signer != null) {
+            requireForSigning(errors, "mode", properties.getMode(), "a 2-digit mode, e.g. 05");
+            requireForSigning(errors, "org-id", properties.getOrgId(), "your 6-digit organisation ID");
+        }
         errors.addAll(limitErrors);
 
         QrIvoProperties.Qr qr = properties.getQr();
@@ -63,7 +91,10 @@ public class QrIvo {
         this.payeeVpa = properties.getPayeeVpa();
         this.payeeName = properties.getPayeeName();
         this.merchantCode = properties.getMerchantCode();
+        this.mode = properties.getMode();
+        this.orgId = properties.getOrgId();
         this.limits = resolved;
+        this.signer = signer;
         this.qrOptions = new QrOptions(qr.getSize(), qr.getMargin(), qr.getErrorCorrection());
     }
 
@@ -108,7 +139,9 @@ public class QrIvo {
     // ---- Full control ----
 
     /**
-     * Starts a payment with the payee, merchant code and limits from config already set.
+     * Starts a payment with the payee, merchant code, mode, org ID and limits from config already set.
+     * If a mode or org ID is configured (always the case with signing), a transaction ref is required,
+     * so use this instead of the quick amount-and-note methods.
      *
      * @return a builder; set amount, note, transaction ref, then call {@code build()}
      */
@@ -117,11 +150,14 @@ public class QrIvo {
                 .payeeVpa(payeeVpa)
                 .payeeName(payeeName)
                 .merchantCode(merchantCode)
+                .mode(mode)
+                .orgId(orgId)
                 .limits(limits);
     }
 
     /**
-     * Builds the link for a payment, after checking it against the configured limits.
+     * Builds the link for a payment, after checking it against the configured limits. The link is
+     * signed if a {@link UpiLinkSigner} is configured.
      *
      * @param payment the payment, usually from {@link #payment()}
      * @return the payment link
@@ -129,7 +165,7 @@ public class QrIvo {
      */
     public String link(UpiPayment payment) {
         UpiValidator.validate(payment, limits);
-        return UpiLinkBuilder.build(payment);
+        return signer != null ? UpiLinkBuilder.build(payment, signer) : UpiLinkBuilder.build(payment);
     }
 
     /**
@@ -199,6 +235,17 @@ public class QrIvo {
 
     private UpiPayment payment(BigDecimal amount, String note) {
         return payment().amount(amount).note(note).build();
+    }
+
+    private static void requireForSigning(List<String> errors, String property, String value, String expected) {
+        if (value == null || value.isBlank()) {
+            errors.add(PREFIX + property + ": required because links are signed; expected " + expected);
+        }
+    }
+
+    private static UpiLinkSigner signerFrom(QrIvoProperties properties) {
+        Resource location = properties.getSigning().getPrivateKeyLocation();
+        return location != null ? SigningKeyLoader.load(location) : null;
     }
 
     /**

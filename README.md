@@ -154,6 +154,40 @@ String svg = UpiQrGenerator.svg(link, QrOptions.ofSize(500));
 
 Optional limits: `.limits(UpiValidator.Limits.defaults().withMaxAmount(new BigDecimal("1000")).withNoteMaxLength(80))`.
 
+## Signed links (from 0.2.0)
+
+Some merchant setups need links with a `sign` parameter. qr-ivo can add it using your RSA private key
+(`SHA256withRSA` over the whole link, Base64, always the last parameter).
+
+> [!IMPORTANT]
+> **Signing only helps if this key is registered with NPCI through your PSP or bank. qr-ivo does not issue keys.**
+
+> [!WARNING]
+> Only enable signing with a key your PSP or bank has registered with NPCI.
+> A signature from an unregistered key can make UPI apps warn about or block the payment,
+> which is worse than an unsigned link. Signing is off by default.
+
+```yaml
+qr-ivo:
+  mode: "05"            # required for signing; keep the quotes
+  org-id: "123456"      # required for signing; from your PSP or bank
+  signing:
+    private-key-location: file:/etc/keys/upi.pem   # unencrypted PKCS#8 PEM
+```
+
+Every link and QR code is then signed. If the key can't be read, or `mode` or `org-id` is missing, the app
+fails at startup. Keep the key file out of your repository and readable only by the app.
+
+Signed links also need a **transaction ref**. Use `qrIvo.payment()...transactionRef("ORD123").build()`
+instead of `qrIvo.link(amount, note)`, and always pass `ref` to the endpoints. Without it you get a
+`QrIvoException` (`400` from the endpoints).
+
+If the key lives in a key store or HSM, define your own `UpiLinkSigner` bean; it replaces the key file.
+In plain Java, use `UpiLinkBuilder.build(payment, new RsaUpiLinkSigner(privateKey))`
+with `mode`, `orgId` and `transactionRef` set on the payment.
+
+A signature makes the QR code denser, so use a larger `size` if phones struggle to scan it.
+
 ## All configuration options
 
 | Property | Default | Description |
@@ -163,6 +197,9 @@ Optional limits: `.limits(UpiValidator.Limits.defaults().withMaxAmount(new BigDe
 | `qr-ivo.merchant-code` | — | 4-digit merchant category code. Merchant UPI accounts only. |
 | `qr-ivo.max-amount` | no limit | Largest amount per payment, e.g. `100000.00`. |
 | `qr-ivo.note-max-length` | `50` | Longest note allowed, in characters. A conservative default; raise or lower it to suit your UPI apps. |
+| `qr-ivo.mode` | — | 2-digit UPI mode added to every link, e.g. `"05"`. Required for signing; makes `ref` required. From 0.2.0. |
+| `qr-ivo.org-id` | — | 6-digit organisation ID added to every link. Required for signing; makes `ref` required. From 0.2.0. |
+| `qr-ivo.signing.private-key-location` | — | RSA private key (unencrypted PKCS#8 PEM) that signs links. From 0.2.0; see [Signed links](#signed-links-from-020). |
 | `qr-ivo.qr.size` | `300` | QR width and height in pixels (100–1000). |
 | `qr-ivo.qr.margin` | `2` | Quiet zone around the code, in modules (0–20). |
 | `qr-ivo.qr.error-correction` | `M` | `L`, `M`, `Q` or `H`. Higher survives more damage but is denser. |

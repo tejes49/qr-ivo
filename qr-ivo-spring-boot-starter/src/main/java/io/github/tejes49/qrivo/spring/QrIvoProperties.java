@@ -5,6 +5,7 @@ import io.github.tejes49.qrivo.core.UpiValidator;
 import java.math.BigDecimal;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
+import org.springframework.core.io.Resource;
 
 /**
  * Configuration for qr-ivo, bound from {@code qr-ivo.*} in {@code application.yml}.
@@ -24,6 +25,18 @@ public class QrIvoProperties {
     /** 4-digit merchant category code. Only for merchant UPI accounts. */
     private String merchantCode;
 
+    /**
+     * 2-digit UPI mode added to every link, e.g. 05 (secure intent). Required when links are signed.
+     * When set, every payment needs a transaction ref.
+     */
+    private String mode;
+
+    /**
+     * 6-digit organisation ID added to every link. Required when links are signed. When set, every
+     * payment needs a transaction ref.
+     */
+    private String orgId;
+
     /** Largest amount allowed in one payment, e.g. 100000.00. Unset means no limit. */
     private BigDecimal maxAmount;
 
@@ -32,6 +45,9 @@ public class QrIvoProperties {
 
     /** Validation limits. */
     private final Limits limits = new Limits();
+
+    /** Link signing settings. */
+    private final Signing signing = new Signing();
 
     /** Default QR code settings. */
     private final Qr qr = new Qr();
@@ -98,6 +114,42 @@ public class QrIvoProperties {
     }
 
     /**
+     * Returns the UPI mode added to every link.
+     *
+     * @return the UPI mode, or {@code null}
+     */
+    public String getMode() {
+        return mode;
+    }
+
+    /**
+     * Sets the UPI mode added to every link.
+     *
+     * @param mode 2 digits, e.g. {@code 05}
+     */
+    public void setMode(String mode) {
+        this.mode = mode;
+    }
+
+    /**
+     * Returns the organisation ID added to every link.
+     *
+     * @return the organisation ID, or {@code null}
+     */
+    public String getOrgId() {
+        return orgId;
+    }
+
+    /**
+     * Sets the organisation ID added to every link.
+     *
+     * @param orgId 6 digits
+     */
+    public void setOrgId(String orgId) {
+        this.orgId = orgId;
+    }
+
+    /**
      * Returns the value of the old {@code qr-ivo.max-amount} property only. For the limit that
      * is really applied, use {@link QrIvo#limits()}.
      *
@@ -157,6 +209,15 @@ public class QrIvoProperties {
      */
     public Limits getLimits() {
         return limits;
+    }
+
+    /**
+     * Returns the link signing settings.
+     *
+     * @return the signing settings
+     */
+    public Signing getSigning() {
+        return signing;
     }
 
     /**
@@ -374,6 +435,48 @@ public class QrIvoProperties {
                     case LENIENT -> UpiValidator.Limits.lenient();
                 };
             }
+        }
+    }
+
+    /**
+     * Link signing settings ({@code qr-ivo.signing.*}). Signing only helps if this key is registered
+     * with NPCI through your PSP or bank. qr-ivo does not issue keys.
+     *
+     * <p><b>Warning:</b> Only enable signing with a key your PSP or bank has registered with NPCI.
+     * A signature from an unregistered key can make UPI apps warn about or block the payment,
+     * which is worse than an unsigned link. Signing is off by default.
+     *
+     * <p>Signing also needs {@code qr-ivo.mode} and {@code qr-ivo.org-id}.
+     */
+    public static class Signing {
+
+        /**
+         * Unencrypted PKCS#8 PEM file with the RSA private key that signs links, e.g.
+         * file:/etc/keys/upi.pem. Unset means links are not signed. Only use a key your PSP or bank
+         * has registered with NPCI.
+         */
+        private Resource privateKeyLocation;
+
+        /** Creates signing settings with signing turned off. */
+        public Signing() {
+        }
+
+        /**
+         * Returns where the private key is.
+         *
+         * @return the PEM file, or {@code null} if links are not signed
+         */
+        public Resource getPrivateKeyLocation() {
+            return privateKeyLocation;
+        }
+
+        /**
+         * Sets where the private key is.
+         *
+         * @param privateKeyLocation an unencrypted PKCS#8 PEM file
+         */
+        public void setPrivateKeyLocation(Resource privateKeyLocation) {
+            this.privateKeyLocation = privateKeyLocation;
         }
     }
 

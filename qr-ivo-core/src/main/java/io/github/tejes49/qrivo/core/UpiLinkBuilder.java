@@ -63,6 +63,46 @@ public final class UpiLinkBuilder {
         return link.toString();
     }
 
+    /**
+     * Builds a signed UPI payment link: the link from {@link #build(UpiPayment)} plus
+     * {@code &sign=<URL-encoded Base64 signature>} as the last parameter.
+     *
+     * <p><b>Signing only helps if this key is registered with NPCI through your PSP or bank.
+     * qr-ivo does not issue keys.</b>
+     *
+     * <p><b>Warning:</b> Only enable signing with a key your PSP or bank has registered with NPCI.
+     * A signature from an unregistered key can make UPI apps warn about or block the payment,
+     * which is worse than an unsigned link. Signing is off by default.
+     *
+     * @param payment a payment with {@code mode} and {@code orgId} set (and so a transaction ref too)
+     * @param signer  signs the link, e.g. a {@link RsaUpiLinkSigner}
+     * @return the signed link
+     * @throws QrIvoException        if {@code payment} or {@code signer} is {@code null}, or the
+     *                               payment has no {@code mode} or {@code orgId}
+     * @throws IllegalStateException if the signer returns no signature
+     */
+    public static String build(UpiPayment payment, UpiLinkSigner signer) {
+        String link = build(payment);
+        if (signer == null) {
+            throw new QrIvoException("Signer must not be null; use build(payment) for an unsigned link");
+        }
+        requireSigningFields(payment);
+        String signature = signer.sign(link);
+        if (UpiValidator.isBlank(signature)) {
+            throw new IllegalStateException("The UpiLinkSigner returned no signature");
+        }
+        return link + "&sign=" + encode(signature);
+    }
+
+    private static void requireSigningFields(UpiPayment payment) {
+        boolean noMode = payment.mode() == null;
+        boolean noOrgId = payment.orgId() == null;
+        if (noMode || noOrgId) {
+            throw new QrIvoException("Signed links need mode (e.g. 05) and orgid, but "
+                    + (noMode && noOrgId ? "both are" : noMode ? "mode is" : "orgid is") + " not set");
+        }
+    }
+
     private static void append(StringBuilder link, String key, String value) {
         if (value != null && !value.isBlank()) {
             link.append('&').append(key).append('=').append(encode(value));
