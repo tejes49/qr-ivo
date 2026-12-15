@@ -1,5 +1,7 @@
 # CLAUDE.md — qr-ivo
 
+> For 0.2.0 and later, also read PLAN-0.2-0.3.md.
+>
 > Project guide for Claude Code. Read this whole file before writing any code.
 > Build **one phase at a time**. Finish a phase, make its tests pass, commit, and only then start the next phase.
 
@@ -41,12 +43,20 @@ One-line pitch for the README:
 4. Spring Boot auto-configuration: reads `qr-ivo.*` properties and creates the `QrIvo` bean automatically.
 5. A ready REST endpoint: `GET /qr-ivo/qr` (image) and `GET /qr-ivo/link` (JSON).
 
-### What qr-ivo does NOT do (non-goals — never add these)
-- ❌ It does **not** receive money, move money, or talk to any bank or payment gateway.
-- ❌ It does **not** confirm whether a payment succeeded. (That needs a gateway like Razorpay or Cashfree. Say this clearly in the README.)
-- ❌ No API keys, no sign-up, no network calls. qr-ivo works fully offline.
-- ❌ No database, no storing payments.
-- ❌ The web endpoint must **never** accept a payee UPI ID from the request. The payee always comes from config. (Otherwise anyone could use your server to make QR codes for a scammer's UPI ID.)
+### What qr-ivo does NOT do (non-goals, per module)
+
+0.1.0 was fully offline. From 0.2.0 on, the rules depend on the module:
+
+- **`qr-ivo-core`** keeps every 0.1.0 non-goal: offline, no network calls, no database, no Spring, no API keys. It can't confirm payments.
+- **`qr-ivo-payments`** (0.3.0) tracks payment status, but makes no network calls and holds no database driver.
+- **`qr-ivo-razorpay`** (0.3.0) is the **only** module that makes network calls, and only to Razorpay.
+- **The starter** may use a database through optional `spring-jdbc`, only when `qr-ivo.payments.store=jdbc`. An app that only wants QR codes stays offline, with no database and no API keys.
+
+Still forbidden everywhere (never add these):
+- ❌ Moving money. qr-ivo never receives, holds or pays out money.
+- ❌ Storing card or bank details.
+- ❌ Accepting a payee UPI ID from a request. The payee always comes from config (or, from 0.2.0, the app's payee registry, by id). Otherwise anyone could use your server to make QR codes for a scammer's UPI ID.
+- ❌ Marking a payment paid without a verified source (a signed gateway webhook, a gateway API fetch, a reconciled bank statement line, or an admin). Showing a QR proves nothing; say this clearly in the README.
 
 ---
 
@@ -74,6 +84,7 @@ Before starting, check Maven Central for the latest patch versions of Spring Boo
 ```
 qr-ivo/
 ├── CLAUDE.md
+├── PLAN-0.2-0.3.md                 ← plan for 0.2.0 and 0.3.0
 ├── README.md
 ├── LICENSE
 ├── pom.xml                         ← parent POM (packaging = pom)
@@ -94,7 +105,10 @@ qr-ivo/
 │           ├── UpiLinkBuilderTest.java
 │           └── UpiQrGeneratorTest.java  ← includes QR "scan back" tests
 │
-├── qr-ivo-spring-boot-starter/
+├── qr-ivo-payments/                  ← NEW in 0.3.0: payment lifecycle; plain Java, depends on core only
+├── qr-ivo-razorpay/                  ← NEW in 0.3.0: Razorpay client + webhooks; depends on payments + Gson
+│
+├── qr-ivo-spring-boot-starter/       ← wires everything; all new dependencies optional
 │   ├── pom.xml
 │   └── src/
 │       ├── main/java/io/github/tejes49/qrivo/spring/
@@ -134,8 +148,23 @@ upi://pay?pa=shop@okaxis&pn=Tejes%20Store&am=499.00&cu=INR&tn=Order%20123&tr=ORD
 | `tr` | Transaction reference (e.g. your order ID) | No | `transactionRef` |
 | `mc` | Merchant category code (4 digits) | No (only for merchant accounts) | `merchantCode` |
 
+Added in 0.2.0, all optional (details in PLAN-0.2-0.3.md, Phase 8):
+
+| Param | Meaning | Rule | Java field |
+|---|---|---|---|
+| `tid` | Transaction ID | Letters/digits/`-`/`_`, max 35 | `transactionId` |
+| `url` | Page about the payment | Full `https://` URL, max 256 | `referenceUrl` |
+| `mam` | Minimum amount | Same rules as `am`; ≤ `am` when both are set | `minimumAmount` |
+| `mode` | UPI mode | Exactly 2 digits | `mode` |
+| `purpose` | UPI purpose code | Exactly 2 digits | `purpose` |
+| `orgid` | Organisation ID | Exactly 6 digits | `orgId` |
+| `mid`, `msid`, `mtid` | Merchant, store, terminal ID | Letters/digits, max 20 | `merchantId`, `storeId`, `terminalId` |
+| `sign` | Signature | Added only by the link signer (Phase 9), never set by hand | — |
+
+**Merchant params need `tr`:** if any of `mode`, `orgid`, `mid`, `msid` or `mtid` is set, `transactionRef` is required, in every limit profile.
+
 ### Link-building rules
-1. Always put the params in this order: `pa`, `pn`, `mc`, `tr`, `tn`, `am`, `cu`. Skip any that are empty. (A fixed order makes tests easy.)
+1. Always put the params in this order: `pa`, `pn`, `mc`, `tid`, `tr`, `tn`, `am`, `mam`, `cu`, `url`, `mode`, `purpose`, `orgid`, `mid`, `msid`, `mtid`, `sign`. Skip any that are empty. `sign` is always last, so the signed part is everything before `&sign=`. 0.1.0-style payments must give byte-identical links.
 2. **Encoding:** encode values with `URLEncoder.encode(value, UTF_8)`, then replace `+` with `%20`. UPI apps expect `%20` for spaces, **not** `+`.
 3. **Do not** encode the `@` in the UPI ID. Keep `pa=shop@okaxis` readable (most apps accept both, but readable is safer and matches common QR codes). Write a test for this.
 4. **Amount:** use `BigDecimal` only (never `double`). Always print 2 decimal places: `499` → `499.00`. Use `toPlainString()` so it never prints `1E+3`.
@@ -144,13 +173,20 @@ upi://pay?pa=shop@okaxis&pn=Tejes%20Store&am=499.00&cu=INR&tn=Order%20123&tr=ORD
 | Field | Rule | Error message example |
 |---|---|---|
 | `payeeVpa` | Not blank. Matches `^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$` | `Invalid UPI ID 'shop@': expected format name@bank` |
-| `payeeName` | Not blank, max 99 chars | `Payee name must not be blank` |
+| `payeeName` | Not blank, max 99 chars (configurable) | `Payee name must not be blank` |
 | `amount` | If present: > 0, max 2 decimal places, ≤ `maxAmount` (if `maxAmount` is set), and always ≤ `ABSOLUTE_MAX_AMOUNT` (99999999.99; stops absurd input like `1E+999999999` from using huge memory) | `Amount must be greater than 0` |
 | `note` | Max 50 chars (configurable) | `Note is 72 chars; max is 50` |
-| `transactionRef` | Max 35 chars, only letters/digits/`-`/`_` | |
+| `transactionRef` | Max 35 chars (configurable), only letters/digits/`-`/`_` | |
 | `merchantCode` | Exactly 4 digits | |
 
-> **Limits are conservative defaults** (name 99, note 50, ref 35), not values quoted from NPCI's UPI linking spec. Decided before 0.1.0: keep them, document them as conservative defaults in the README, and keep the note limit configurable (`qr-ivo.note-max-length` / `Limits.withNoteMaxLength`). They are constants in `UpiValidator` so they're easy to change. Verified with real ₹1 payments in GPay and PhonePe.
+> **Limits are conservative defaults**, not values quoted from NPCI's UPI linking spec. Document them that way in the README. The defaults are constants in `UpiValidator`. The 0.1.0 values were verified with real ₹1 payments in GPay and PhonePe.
+
+**Limit profiles** (`UpiValidator.Limits`, `qr-ivo.limits.profile`):
+- `strict`: the 0.1.0 values. `default`: currently the same as `strict`. `lenient`: the same, but notes up to 80 chars.
+- Every length limit and `max-amount` can be overridden with `qr-ivo.limits.*` or the `Limits.with...` methods.
+- Precedence: `qr-ivo.limits.*` > old properties (`qr-ivo.max-amount`, `qr-ivo.note-max-length`, deprecated) > profile.
+- No profile or setting can turn off `ABSOLUTE_MAX_AMOUNT` or the endpoint's 20-character cap on amount text.
+- The builder and the `QrIvo` bean apply these limits. The full `UpiPayment` constructor checks formats and `ABSOLUTE_MAX_AMOUNT`, but not lengths or `max-amount`.
 
 - Throw **one** exception type: `QrIvoException` (extends `IllegalArgumentException`) with a clear, human-readable message.
 - Collect **all** errors and report them together, not just the first one.
@@ -366,12 +402,18 @@ mvn -P release clean deploy              # publish (Phase 7 only)
 
 ---
 
-## 11. Roadmap (after 0.1.0, don't build these now)
+## 11. Roadmap (after 0.1.0)
 
-- **0.2.0:** logo in the middle of the QR, custom colours, Base64 data-URL helper (`data:image/png;base64,...`)
-- **0.3.0:** Thymeleaf helper so templates can do `<img th:src="${#qrivo.qr(499)}">`
-- **0.4.0:** optional app-specific links (GPay / PhonePe), after testing on real phones
-- **Later:** printable "Scan & Pay" poster (PDF) with shop name and QR
+The plan for the next two releases is in **PLAN-0.2-0.3.md**. Build only the phase you were asked for.
+
+- **0.2.0** (phases 8–11): merchant link params, configurable limits, link signer, multiple payees
+- **0.3.0** (phases 12–17): payment lifecycle, reconciliation, Razorpay, database store
+
+Ideas for after 0.3.0 (don't build these now):
+- Logo in the middle of the QR, custom colours, Base64 data-URL helper (`data:image/png;base64,...`)
+- Thymeleaf helper so templates can do `<img th:src="${#qrivo.qr(499)}">`
+- Optional app-specific links (GPay / PhonePe), after testing on real phones
+- Printable "Scan & Pay" poster (PDF) with shop name and QR
 
 ---
 

@@ -1,6 +1,8 @@
 package io.github.tejes49.qrivo.core;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -15,8 +17,8 @@ import java.util.regex.Pattern;
  * {@link #MAX_REF_LENGTH}) are <b>conservative defaults</b>, not values quoted from NPCI's
  * UPI linking specification. They are chosen so that links work in common UPI apps
  * (verified with real ₹1 payments in GPay and PhonePe). Apps may still shorten long
- * names or notes on screen. The note limit can be changed with
- * {@link Limits#withNoteMaxLength(int)} or {@code qr-ivo.note-max-length}.
+ * names or notes on screen. Every length limit can be changed through {@link Limits} or
+ * {@code qr-ivo.limits.*}; {@link #ABSOLUTE_MAX_AMOUNT} can't be.
  */
 public final class UpiValidator {
 
@@ -24,17 +26,29 @@ public final class UpiValidator {
     public static final Pattern VPA_PATTERN =
             Pattern.compile("^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$");
 
-    /** Maximum payee name length, in characters. A conservative default, not an NPCI value. */
+    /** Default maximum payee name length, in characters. A conservative default, not an NPCI value. */
     public static final int MAX_NAME_LENGTH = 99;
 
     /**
      * Default maximum note length, in characters. A conservative default, not an NPCI value;
-     * change it with {@link Limits#withNoteMaxLength(int)} or {@code qr-ivo.note-max-length}.
+     * change it with {@link Limits#withNoteMaxLength(int)} or {@code qr-ivo.limits.note-max-length}.
      */
     public static final int DEFAULT_NOTE_MAX_LENGTH = 50;
 
-    /** Maximum transaction reference length, in characters. A conservative default, not an NPCI value. */
+    /** Default maximum transaction reference length, in characters. A conservative default, not an NPCI value. */
     public static final int MAX_REF_LENGTH = 35;
+
+    /** Default maximum transaction ID length, in characters. A conservative default, not an NPCI value. */
+    public static final int MAX_TRANSACTION_ID_LENGTH = 35;
+
+    /** Default maximum reference URL length, in characters. A conservative default, not an NPCI value. */
+    public static final int MAX_REFERENCE_URL_LENGTH = 256;
+
+    /**
+     * Default maximum length of the merchant, store and terminal IDs, in characters.
+     * A conservative default, not an NPCI value.
+     */
+    public static final int MAX_MERCHANT_ID_LENGTH = 20;
 
     /** Maximum number of decimal places in an amount (paise). */
     public static final int MAX_AMOUNT_DECIMALS = 2;
@@ -48,44 +62,100 @@ public final class UpiValidator {
 
     private static final Pattern REF_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
     private static final Pattern MERCHANT_CODE_PATTERN = Pattern.compile("^[0-9]{4}$");
+    private static final Pattern TWO_DIGITS = Pattern.compile("^[0-9]{2}$");
+    private static final Pattern SIX_DIGITS = Pattern.compile("^[0-9]{6}$");
+    private static final Pattern ALPHANUMERIC = Pattern.compile("^[A-Za-z0-9]+$");
+
+    private static final int LENIENT_NOTE_MAX_LENGTH = 80;
 
     private UpiValidator() {
     }
 
     /**
-     * Configurable limits used during validation.
+     * Configurable limits used during validation. Start from a profile ({@link #defaults()},
+     * {@link #strict()} or {@link #lenient()}) and change single values with the
+     * {@code with...} methods.
      *
-     * @param maxAmount     the largest allowed amount, or {@code null} for no upper limit
-     * @param noteMaxLength the longest allowed note, in characters; must be at least 1
+     * <p>No limit here can switch off {@link UpiValidator#ABSOLUTE_MAX_AMOUNT}.
+     *
+     * @param maxAmount               the largest allowed amount, or {@code null} for no upper limit
+     * @param noteMaxLength           the longest allowed note, in characters; must be at least 1
+     * @param payeeNameMaxLength      the longest allowed payee name, in characters; must be at least 1
+     * @param transactionRefMaxLength the longest allowed transaction ref, in characters; must be at least 1
+     * @param transactionIdMaxLength  the longest allowed transaction ID, in characters; must be at least 1
+     * @param referenceUrlMaxLength   the longest allowed reference URL, in characters; must be at least 1
+     * @param merchantIdMaxLength     the longest allowed merchant, store or terminal ID, in characters; must be at least 1
      */
-    public record Limits(BigDecimal maxAmount, int noteMaxLength) {
+    public record Limits(
+            BigDecimal maxAmount,
+            int noteMaxLength,
+            int payeeNameMaxLength,
+            int transactionRefMaxLength,
+            int transactionIdMaxLength,
+            int referenceUrlMaxLength,
+            int merchantIdMaxLength) {
 
         /**
          * Checks the limits themselves.
          *
-         * @throws QrIvoException if {@code maxAmount} is not positive or {@code noteMaxLength} is below 1
+         * @throws QrIvoException if {@code maxAmount} is not positive or any length is below 1
          */
         public Limits {
             List<String> errors = new ArrayList<>();
             if (maxAmount != null && maxAmount.signum() <= 0) {
                 errors.add("Max amount must be greater than 0, but was " + display(maxAmount));
             }
-            if (noteMaxLength < 1) {
-                errors.add("Note max length must be at least 1, but was " + noteMaxLength);
-            }
+            checkMaxLength("Note", noteMaxLength, errors);
+            checkMaxLength("Payee name", payeeNameMaxLength, errors);
+            checkMaxLength("Transaction ref", transactionRefMaxLength, errors);
+            checkMaxLength("Transaction ID", transactionIdMaxLength, errors);
+            checkMaxLength("Reference URL", referenceUrlMaxLength, errors);
+            checkMaxLength("Merchant ID", merchantIdMaxLength, errors);
             if (!errors.isEmpty()) {
                 throw new QrIvoException(errors);
             }
         }
 
         /**
-         * Returns the default limits: no maximum amount, notes up to
-         * {@value UpiValidator#DEFAULT_NOTE_MAX_LENGTH} characters.
+         * Creates limits with only the values that existed in 0.1.0; the others get their defaults.
+         *
+         * @param maxAmount     the largest allowed amount, or {@code null} for no upper limit
+         * @param noteMaxLength the longest allowed note, in characters; must be at least 1
+         * @throws QrIvoException if {@code maxAmount} is not positive or {@code noteMaxLength} is below 1
+         */
+        public Limits(BigDecimal maxAmount, int noteMaxLength) {
+            this(maxAmount, noteMaxLength, MAX_NAME_LENGTH, MAX_REF_LENGTH,
+                    MAX_TRANSACTION_ID_LENGTH, MAX_REFERENCE_URL_LENGTH, MAX_MERCHANT_ID_LENGTH);
+        }
+
+        /**
+         * Returns the default limits. Currently the same as {@link #strict()}.
          *
          * @return the default limits
          */
         public static Limits defaults() {
+            return strict();
+        }
+
+        /**
+         * Returns the strict limits, which are the 0.1.0 values: no maximum amount, notes up to
+         * {@value UpiValidator#DEFAULT_NOTE_MAX_LENGTH} characters, names up to
+         * {@value UpiValidator#MAX_NAME_LENGTH} and refs up to {@value UpiValidator#MAX_REF_LENGTH}.
+         *
+         * @return the strict limits
+         */
+        public static Limits strict() {
             return new Limits(null, DEFAULT_NOTE_MAX_LENGTH);
+        }
+
+        /**
+         * Returns the lenient limits: like {@link #strict()}, but notes may have up to 80 characters.
+         * Some UPI apps may shorten or reject notes that long.
+         *
+         * @return the lenient limits
+         */
+        public static Limits lenient() {
+            return new Limits(null, LENIENT_NOTE_MAX_LENGTH);
         }
 
         /**
@@ -95,7 +165,8 @@ public final class UpiValidator {
          * @return new limits
          */
         public Limits withMaxAmount(BigDecimal maxAmount) {
-            return new Limits(maxAmount, noteMaxLength);
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
         }
 
         /**
@@ -105,12 +176,75 @@ public final class UpiValidator {
          * @return new limits
          */
         public Limits withNoteMaxLength(int noteMaxLength) {
-            return new Limits(maxAmount, noteMaxLength);
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
         }
 
-        /** Limits that never reject anything on their own: no max amount, no note length cap. */
+        /**
+         * Returns a copy of these limits with a different maximum payee name length.
+         *
+         * @param payeeNameMaxLength the longest allowed payee name, in characters
+         * @return new limits
+         */
+        public Limits withPayeeNameMaxLength(int payeeNameMaxLength) {
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
+        }
+
+        /**
+         * Returns a copy of these limits with a different maximum transaction ref length.
+         *
+         * @param transactionRefMaxLength the longest allowed transaction ref, in characters
+         * @return new limits
+         */
+        public Limits withTransactionRefMaxLength(int transactionRefMaxLength) {
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
+        }
+
+        /**
+         * Returns a copy of these limits with a different maximum transaction ID length.
+         *
+         * @param transactionIdMaxLength the longest allowed transaction ID, in characters
+         * @return new limits
+         */
+        public Limits withTransactionIdMaxLength(int transactionIdMaxLength) {
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
+        }
+
+        /**
+         * Returns a copy of these limits with a different maximum reference URL length.
+         *
+         * @param referenceUrlMaxLength the longest allowed reference URL, in characters
+         * @return new limits
+         */
+        public Limits withReferenceUrlMaxLength(int referenceUrlMaxLength) {
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
+        }
+
+        /**
+         * Returns a copy of these limits with a different maximum merchant, store or terminal ID length.
+         *
+         * @param merchantIdMaxLength the longest allowed merchant, store or terminal ID, in characters
+         * @return new limits
+         */
+        public Limits withMerchantIdMaxLength(int merchantIdMaxLength) {
+            return new Limits(maxAmount, noteMaxLength, payeeNameMaxLength, transactionRefMaxLength,
+                    transactionIdMaxLength, referenceUrlMaxLength, merchantIdMaxLength);
+        }
+
+        /** Limits that never reject anything on their own: no max amount, no length caps. */
         static Limits structuralOnly() {
-            return new Limits(null, Integer.MAX_VALUE);
+            int none = Integer.MAX_VALUE;
+            return new Limits(null, none, none, none, none, none, none);
+        }
+
+        private static void checkMaxLength(String field, int maxLength, List<String> errors) {
+            if (maxLength < 1) {
+                errors.add(field + " max length must be at least 1, but was " + maxLength);
+            }
         }
     }
 
@@ -147,7 +281,9 @@ public final class UpiValidator {
             return List.of("Payment must not be null");
         }
         return errors(payment.payeeVpa(), payment.payeeName(), payment.amount(), payment.note(),
-                payment.transactionRef(), payment.merchantCode(), limits);
+                payment.transactionRef(), payment.merchantCode(), payment.transactionId(),
+                payment.referenceUrl(), payment.minimumAmount(), payment.mode(), payment.purpose(),
+                payment.orgId(), payment.merchantId(), payment.storeId(), payment.terminalId(), limits);
     }
 
     /**
@@ -163,14 +299,26 @@ public final class UpiValidator {
     }
 
     /**
-     * Checks only the payee name. Useful for validating configuration field by field.
+     * Checks only the payee name, with the {@linkplain Limits#defaults() default limits}.
+     * Useful for validating configuration field by field.
      *
      * @param payeeName the name to check
      * @return the error messages; empty if valid
      */
     public static List<String> payeeNameErrors(String payeeName) {
+        return payeeNameErrors(payeeName, Limits.defaults());
+    }
+
+    /**
+     * Checks only the payee name, with the given limits.
+     *
+     * @param payeeName the name to check
+     * @param limits    the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> payeeNameErrors(String payeeName, Limits limits) {
         List<String> errors = new ArrayList<>();
-        checkName(payeeName, errors);
+        checkName(payeeName, orDefaults(limits).payeeNameMaxLength(), errors);
         return errors;
     }
 
@@ -186,6 +334,124 @@ public final class UpiValidator {
         return errors;
     }
 
+    /**
+     * Checks only the transaction ID ({@code null} or blank is valid: it is optional).
+     *
+     * @param transactionId the value to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> transactionIdErrors(String transactionId, Limits limits) {
+        List<String> errors = new ArrayList<>();
+        checkReference("Transaction ID", transactionId, orDefaults(limits).transactionIdMaxLength(), errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the reference URL ({@code null} or blank is valid: it is optional).
+     *
+     * @param referenceUrl the value to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> referenceUrlErrors(String referenceUrl, Limits limits) {
+        List<String> errors = new ArrayList<>();
+        checkUrl(referenceUrl, orDefaults(limits).referenceUrlMaxLength(), errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the minimum amount ({@code null} is valid: it is optional).
+     *
+     * @param minimumAmount the value to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> minimumAmountErrors(BigDecimal minimumAmount, Limits limits) {
+        List<String> errors = new ArrayList<>();
+        checkAmount("Minimum amount", minimumAmount, orDefaults(limits).maxAmount(), errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the UPI mode ({@code null} or blank is valid: it is optional).
+     *
+     * @param mode the value to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> modeErrors(String mode) {
+        List<String> errors = new ArrayList<>();
+        checkMode(mode, errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the UPI purpose code ({@code null} or blank is valid: it is optional).
+     *
+     * @param purpose the value to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> purposeErrors(String purpose) {
+        List<String> errors = new ArrayList<>();
+        checkPurpose(purpose, errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the organisation ID ({@code null} or blank is valid: it is optional).
+     *
+     * @param orgId the value to check
+     * @return the error messages; empty if valid
+     */
+    public static List<String> orgIdErrors(String orgId) {
+        List<String> errors = new ArrayList<>();
+        checkOrgId(orgId, errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the merchant ID ({@code null} or blank is valid: it is optional).
+     *
+     * @param merchantId the value to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> merchantIdErrors(String merchantId, Limits limits) {
+        List<String> errors = new ArrayList<>();
+        checkId("Merchant ID", merchantId, orDefaults(limits).merchantIdMaxLength(), errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the store ID ({@code null} or blank is valid: it is optional).
+     *
+     * @param storeId the value to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> storeIdErrors(String storeId, Limits limits) {
+        List<String> errors = new ArrayList<>();
+        checkId("Store ID", storeId, orDefaults(limits).merchantIdMaxLength(), errors);
+        return errors;
+    }
+
+    /**
+     * Checks only the terminal ID ({@code null} or blank is valid: it is optional).
+     *
+     * @param terminalId the value to check
+     * @param limits the limits to apply
+     * @return the error messages; empty if valid
+     */
+    public static List<String> terminalIdErrors(String terminalId, Limits limits) {
+        List<String> errors = new ArrayList<>();
+        checkId("Terminal ID", terminalId, orDefaults(limits).merchantIdMaxLength(), errors);
+        return errors;
+    }
+
+    private static Limits orDefaults(Limits limits) {
+        return limits != null ? limits : Limits.defaults();
+    }
+
     static void throwIfAny(List<String> errors) {
         if (!errors.isEmpty()) {
             throw new QrIvoException(errors);
@@ -193,16 +459,57 @@ public final class UpiValidator {
     }
 
     static List<String> errors(String payeeVpa, String payeeName, BigDecimal amount, String note,
-                               String transactionRef, String merchantCode, Limits limits) {
-        Limits effective = limits != null ? limits : Limits.defaults();
+                               String transactionRef, String merchantCode, String transactionId,
+                               String referenceUrl, BigDecimal minimumAmount, String mode,
+                               String purpose, String orgId, String merchantId, String storeId,
+                               String terminalId, Limits limits) {
+        Limits effective = orDefaults(limits);
         List<String> errors = new ArrayList<>();
         checkVpa(payeeVpa, errors);
-        checkName(payeeName, errors);
-        checkAmount(amount, effective.maxAmount(), errors);
+        checkName(payeeName, effective.payeeNameMaxLength(), errors);
+        boolean amountOk = checkAmount("Amount", amount, effective.maxAmount(), errors);
         checkNote(note, effective.noteMaxLength(), errors);
-        checkRef(transactionRef, errors);
+        checkReference("Transaction ref", transactionRef, effective.transactionRefMaxLength(), errors);
         checkMerchantCode(merchantCode, errors);
+        checkReference("Transaction ID", transactionId, effective.transactionIdMaxLength(), errors);
+        checkUrl(referenceUrl, effective.referenceUrlMaxLength(), errors);
+        boolean minimumOk = checkAmount("Minimum amount", minimumAmount, effective.maxAmount(), errors);
+        if (amountOk && minimumOk && amount != null && minimumAmount != null
+                && minimumAmount.compareTo(amount) > 0) {
+            errors.add("Minimum amount " + display(minimumAmount)
+                    + " must not be more than the amount " + display(amount));
+        }
+        checkMode(mode, errors);
+        checkPurpose(purpose, errors);
+        checkOrgId(orgId, errors);
+        checkId("Merchant ID", merchantId, effective.merchantIdMaxLength(), errors);
+        checkId("Store ID", storeId, effective.merchantIdMaxLength(), errors);
+        checkId("Terminal ID", terminalId, effective.merchantIdMaxLength(), errors);
+        checkRefPresent(transactionRef, mode, orgId, merchantId, storeId, terminalId, errors);
         return errors;
+    }
+
+    /** Merchant links need a reference, so the merchant can match the payment. */
+    private static void checkRefPresent(String ref, String mode, String orgId, String merchantId,
+                                        String storeId, String terminalId, List<String> errors) {
+        if (!isBlank(ref)) {
+            return;
+        }
+        List<String> needRef = new ArrayList<>();
+        addIfSet("mode", mode, needRef);
+        addIfSet("org ID", orgId, needRef);
+        addIfSet("merchant ID", merchantId, needRef);
+        addIfSet("store ID", storeId, needRef);
+        addIfSet("terminal ID", terminalId, needRef);
+        if (!needRef.isEmpty()) {
+            errors.add("Transaction ref is required when these are set: " + String.join(", ", needRef));
+        }
+    }
+
+    private static void addIfSet(String name, String value, List<String> names) {
+        if (!isBlank(value)) {
+            names.add(name);
+        }
     }
 
     private static void checkVpa(String vpa, List<String> errors) {
@@ -213,35 +520,42 @@ public final class UpiValidator {
         }
     }
 
-    private static void checkName(String name, List<String> errors) {
+    private static void checkName(String name, int maxLength, List<String> errors) {
         if (isBlank(name)) {
             errors.add("Payee name must not be blank");
-        } else if (length(name) > MAX_NAME_LENGTH) {
-            errors.add("Payee name is " + length(name) + " chars; max is " + MAX_NAME_LENGTH);
+        } else if (length(name) > maxLength) {
+            errors.add("Payee name is " + length(name) + " chars; max is " + maxLength);
         }
     }
 
-    private static void checkAmount(BigDecimal amount, BigDecimal maxAmount, List<String> errors) {
+    /** Returns whether the amount is fine; {@code label} starts each message. */
+    private static boolean checkAmount(String label, BigDecimal amount, BigDecimal maxAmount,
+                                       List<String> errors) {
         if (amount == null) {
-            return; // allowed: the customer types the amount in their UPI app
+            return true; // allowed: the customer types the amount in their UPI app
         }
         if (amount.signum() <= 0) {
-            errors.add("Amount must be greater than 0, but was " + display(amount));
-            return;
+            errors.add(label + " must be greater than 0, but was " + display(amount));
+            return false;
         }
+        boolean ok = true;
         int decimals = Math.max(0, amount.stripTrailingZeros().scale());
         if (decimals > MAX_AMOUNT_DECIMALS) {
-            errors.add("Amount " + display(amount) + " has " + decimals
+            errors.add(label + " " + display(amount) + " has " + decimals
                     + " decimal places; max is " + MAX_AMOUNT_DECIMALS + " (paise)");
+            ok = false;
         }
         // compareTo is cheap even for values like 1E+999999999 (it compares exponents first).
         if (amount.compareTo(ABSOLUTE_MAX_AMOUNT) > 0) {
-            errors.add("Amount " + display(amount) + " is too large; max is "
+            errors.add(label + " " + display(amount) + " is too large; max is "
                     + ABSOLUTE_MAX_AMOUNT.toPlainString());
+            ok = false;
         } else if (maxAmount != null && amount.compareTo(maxAmount) > 0) {
-            errors.add("Amount " + display(amount) + " is more than the maximum allowed "
+            errors.add(label + " " + display(amount) + " is more than the maximum allowed "
                     + display(maxAmount));
+            ok = false;
         }
+        return ok;
     }
 
     /**
@@ -259,15 +573,67 @@ public final class UpiValidator {
         }
     }
 
-    private static void checkRef(String ref, List<String> errors) {
+    private static void checkReference(String label, String ref, int maxLength, List<String> errors) {
         if (isBlank(ref)) {
             return;
         }
-        if (length(ref) > MAX_REF_LENGTH) {
-            errors.add("Transaction ref is " + length(ref) + " chars; max is " + MAX_REF_LENGTH);
-        }
+        checkLength(label, ref, maxLength, errors);
         if (!REF_PATTERN.matcher(ref).matches()) {
-            errors.add("Transaction ref '" + ref + "' may only contain letters, digits, '-' and '_'");
+            errors.add(label + " '" + ref + "' may only contain letters, digits, '-' and '_'");
+        }
+    }
+
+    private static void checkId(String label, String id, int maxLength, List<String> errors) {
+        if (isBlank(id)) {
+            return;
+        }
+        checkLength(label, id, maxLength, errors);
+        if (!ALPHANUMERIC.matcher(id).matches()) {
+            errors.add(label + " '" + id + "' may only contain letters and digits");
+        }
+    }
+
+    private static void checkUrl(String url, int maxLength, List<String> errors) {
+        if (isBlank(url)) {
+            return;
+        }
+        checkLength("Reference URL", url, maxLength, errors);
+        if (!isHttpsUrl(url)) {
+            errors.add("Invalid reference URL '" + url
+                    + "': expected a full https:// URL, e.g. https://shop.example/orders/123");
+        }
+    }
+
+    private static boolean isHttpsUrl(String url) {
+        try {
+            URI uri = new URI(url);
+            return "https".equalsIgnoreCase(uri.getScheme()) && !isBlank(uri.getRawAuthority());
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private static void checkLength(String label, String value, int maxLength, List<String> errors) {
+        if (length(value) > maxLength) {
+            errors.add(label + " is " + length(value) + " chars; max is " + maxLength);
+        }
+    }
+
+    private static void checkMode(String mode, List<String> errors) {
+        if (!isBlank(mode) && !TWO_DIGITS.matcher(mode).matches()) {
+            errors.add("Mode '" + mode + "' must be exactly 2 digits, e.g. 01");
+        }
+    }
+
+    private static void checkPurpose(String purpose, List<String> errors) {
+        if (!isBlank(purpose) && !TWO_DIGITS.matcher(purpose).matches()) {
+            errors.add("Purpose '" + purpose + "' must be exactly 2 digits, e.g. 00");
+        }
+    }
+
+    private static void checkOrgId(String orgId, List<String> errors) {
+        if (!isBlank(orgId) && !SIX_DIGITS.matcher(orgId).matches()) {
+            errors.add("Org ID '" + orgId + "' must be exactly 6 digits, e.g. 123456");
         }
     }
 

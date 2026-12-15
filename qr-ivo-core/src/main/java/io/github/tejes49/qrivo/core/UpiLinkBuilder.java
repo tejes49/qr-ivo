@@ -8,10 +8,10 @@ import java.nio.charset.StandardCharsets;
 /**
  * Builds a {@code upi://pay?...} link from a {@link UpiPayment}.
  *
- * <p>Parameters always appear in the same order: {@code pa, pn, mc, tr, tn, am, cu}.
- * Empty ones are skipped, and {@code cu=INR} is always added. Values are UTF-8
- * percent-encoded with {@code %20} for spaces (UPI apps don't accept {@code +}),
- * and the {@code @} in the UPI ID is kept readable.
+ * <p>Parameters always appear in the same order: {@code pa, pn, mc, tid, tr, tn, am, mam,
+ * cu, url, mode, purpose, orgid, mid, msid, mtid}. Empty ones are skipped, and
+ * {@code cu=INR} is always added. Values are UTF-8 percent-encoded with {@code %20} for
+ * spaces (UPI apps don't accept {@code +}), and the {@code @} in the UPI ID is kept readable.
  *
  * <pre>{@code
  * upi://pay?pa=shop@okaxis&pn=Tejes%20Store&tr=ORD123&tn=Order%20123&am=499.00&cu=INR
@@ -43,12 +43,23 @@ public final class UpiLinkBuilder {
         link.append("pa=").append(encodeVpa(payment.payeeVpa()));
         append(link, "pn", payment.payeeName());
         append(link, "mc", payment.merchantCode());
+        append(link, "tid", payment.transactionId());
         append(link, "tr", payment.transactionRef());
         append(link, "tn", payment.note());
         if (payment.amount() != null) {
             append(link, "am", formatAmount(payment.amount()));
         }
+        if (payment.minimumAmount() != null) {
+            append(link, "mam", formatAmount(payment.minimumAmount()));
+        }
         append(link, "cu", CURRENCY);
+        append(link, "url", payment.referenceUrl());
+        append(link, "mode", payment.mode());
+        append(link, "purpose", payment.purpose());
+        append(link, "orgid", payment.orgId());
+        append(link, "mid", payment.merchantId());
+        append(link, "msid", payment.storeId());
+        append(link, "mtid", payment.terminalId());
         return link.toString();
     }
 

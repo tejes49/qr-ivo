@@ -9,6 +9,7 @@ import io.github.tejes49.qrivo.core.UpiValidator;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /**
@@ -42,14 +43,13 @@ public class QrIvo {
      */
     public QrIvo(QrIvoProperties properties) {
         List<String> errors = new ArrayList<>();
+        List<String> limitErrors = new ArrayList<>();
+        UpiValidator.Limits resolved = resolveLimits(properties, limitErrors);
         prefixed(errors, "payee-vpa", UpiValidator.payeeVpaErrors(properties.getPayeeVpa()));
-        prefixed(errors, "payee-name", UpiValidator.payeeNameErrors(properties.getPayeeName()));
+        prefixed(errors, "payee-name",
+                UpiValidator.payeeNameErrors(properties.getPayeeName(), resolved));
         prefixed(errors, "merchant-code", UpiValidator.merchantCodeErrors(properties.getMerchantCode()));
-
-        // Check each value on its own so every error can name its property.
-        int defaultNote = UpiValidator.DEFAULT_NOTE_MAX_LENGTH;
-        check(errors, "max-amount", () -> new UpiValidator.Limits(properties.getMaxAmount(), defaultNote));
-        check(errors, "note-max-length", () -> new UpiValidator.Limits(null, properties.getNoteMaxLength()));
+        errors.addAll(limitErrors);
 
         QrIvoProperties.Qr qr = properties.getQr();
         check(errors, "qr.size", () -> QrOptions.ofSize(qr.getSize()));
@@ -63,7 +63,7 @@ public class QrIvo {
         this.payeeVpa = properties.getPayeeVpa();
         this.payeeName = properties.getPayeeName();
         this.merchantCode = properties.getMerchantCode();
-        this.limits = new UpiValidator.Limits(properties.getMaxAmount(), properties.getNoteMaxLength());
+        this.limits = resolved;
         this.qrOptions = new QrOptions(qr.getSize(), qr.getMargin(), qr.getErrorCorrection());
     }
 
@@ -188,7 +188,8 @@ public class QrIvo {
     }
 
     /**
-     * Returns the validation limits from {@code qr-ivo.max-amount} and {@code qr-ivo.note-max-length}.
+     * Returns the validation limits in effect: the {@code qr-ivo.limits.profile}, with any single
+     * limits from config applied on top.
      *
      * @return the configured limits
      */
@@ -198,6 +199,50 @@ public class QrIvo {
 
     private UpiPayment payment(BigDecimal amount, String note) {
         return payment().amount(amount).note(note).build();
+    }
+
+    /**
+     * Starts from the profile, then applies the old 0.1.0 properties, then {@code limits.*}, so the
+     * most specific setting wins. Each value is applied on its own so every error names its property.
+     */
+    @SuppressWarnings("deprecation") // the 0.1.0 properties must keep working
+    private static UpiValidator.Limits resolveLimits(QrIvoProperties properties, List<String> errors) {
+        QrIvoProperties.Limits config = properties.getLimits();
+        UpiValidator.Limits limits = config.getProfile().toLimits();
+        limits = override(errors, "max-amount", limits, properties.getMaxAmount(),
+                UpiValidator.Limits::withMaxAmount);
+        limits = override(errors, "note-max-length", limits, properties.noteMaxLengthIfSet(),
+                UpiValidator.Limits::withNoteMaxLength);
+        limits = override(errors, "limits.max-amount", limits, config.getMaxAmount(),
+                UpiValidator.Limits::withMaxAmount);
+        limits = override(errors, "limits.note-max-length", limits, config.getNoteMaxLength(),
+                UpiValidator.Limits::withNoteMaxLength);
+        limits = override(errors, "limits.payee-name-max-length", limits, config.getPayeeNameMaxLength(),
+                UpiValidator.Limits::withPayeeNameMaxLength);
+        limits = override(errors, "limits.transaction-ref-max-length", limits, config.getTransactionRefMaxLength(),
+                UpiValidator.Limits::withTransactionRefMaxLength);
+        limits = override(errors, "limits.transaction-id-max-length", limits, config.getTransactionIdMaxLength(),
+                UpiValidator.Limits::withTransactionIdMaxLength);
+        limits = override(errors, "limits.reference-url-max-length", limits, config.getReferenceUrlMaxLength(),
+                UpiValidator.Limits::withReferenceUrlMaxLength);
+        limits = override(errors, "limits.merchant-id-max-length", limits, config.getMerchantIdMaxLength(),
+                UpiValidator.Limits::withMerchantIdMaxLength);
+        return limits;
+    }
+
+    /** Applies one configured value; if it is unset or invalid, returns the limits unchanged. */
+    private static <T> UpiValidator.Limits override(
+            List<String> errors, String property, UpiValidator.Limits limits, T value,
+            BiFunction<UpiValidator.Limits, T, UpiValidator.Limits> with) {
+        if (value == null) {
+            return limits;
+        }
+        try {
+            return with.apply(limits, value);
+        } catch (QrIvoException e) {
+            prefixed(errors, property, e.getErrors());
+            return limits;
+        }
     }
 
     private static void prefixed(List<String> errors, String property, List<String> messages) {

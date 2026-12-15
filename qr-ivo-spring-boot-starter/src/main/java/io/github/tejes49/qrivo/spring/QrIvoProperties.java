@@ -1,8 +1,10 @@
 package io.github.tejes49.qrivo.spring;
 
 import io.github.tejes49.qrivo.core.QrOptions;
+import io.github.tejes49.qrivo.core.UpiValidator;
 import java.math.BigDecimal;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
 
 /**
  * Configuration for qr-ivo, bound from {@code qr-ivo.*} in {@code application.yml}.
@@ -26,7 +28,10 @@ public class QrIvoProperties {
     private BigDecimal maxAmount;
 
     /** Longest transaction note allowed, in characters. */
-    private int noteMaxLength = 50;
+    private Integer noteMaxLength; // null = not set, so it doesn't override the profile
+
+    /** Validation limits. */
+    private final Limits limits = new Limits();
 
     /** Default QR code settings. */
     private final Qr qr = new Qr();
@@ -93,10 +98,14 @@ public class QrIvoProperties {
     }
 
     /**
-     * Returns the maximum amount per payment.
+     * Returns the value of the old {@code qr-ivo.max-amount} property only. For the limit that
+     * is really applied, use {@link QrIvo#limits()}.
      *
-     * @return the maximum, or {@code null} for no limit
+     * @return the maximum, or {@code null} if not set
+     * @deprecated use {@link Limits#getMaxAmount()}
      */
+    @Deprecated(since = "0.2.0")
+    @DeprecatedConfigurationProperty(replacement = "qr-ivo.limits.max-amount", since = "0.2.0")
     public BigDecimal getMaxAmount() {
         return maxAmount;
     }
@@ -105,17 +114,28 @@ public class QrIvoProperties {
      * Sets the maximum amount per payment.
      *
      * @param maxAmount the maximum, or {@code null} for no limit
+     * @deprecated use {@link Limits#setMaxAmount(BigDecimal)}
      */
+    @Deprecated(since = "0.2.0")
     public void setMaxAmount(BigDecimal maxAmount) {
         this.maxAmount = maxAmount;
     }
 
     /**
-     * Returns the maximum note length.
+     * Returns the value of the old {@code qr-ivo.note-max-length} property only. For the limit
+     * that is really applied, use {@link QrIvo#limits()}.
      *
-     * @return the maximum note length in characters
+     * @return the maximum note length in characters; 50 if not set
+     * @deprecated use {@link Limits#getNoteMaxLength()}
      */
+    @Deprecated(since = "0.2.0")
+    @DeprecatedConfigurationProperty(replacement = "qr-ivo.limits.note-max-length", since = "0.2.0")
     public int getNoteMaxLength() {
+        return noteMaxLength != null ? noteMaxLength : UpiValidator.DEFAULT_NOTE_MAX_LENGTH;
+    }
+
+    /** The old note limit, or {@code null} if it was never set. Not a getter, so it isn't bound. */
+    Integer noteMaxLengthIfSet() {
         return noteMaxLength;
     }
 
@@ -123,9 +143,20 @@ public class QrIvoProperties {
      * Sets the maximum note length.
      *
      * @param noteMaxLength the maximum note length in characters
+     * @deprecated use {@link Limits#setNoteMaxLength(Integer)}
      */
+    @Deprecated(since = "0.2.0")
     public void setNoteMaxLength(int noteMaxLength) {
         this.noteMaxLength = noteMaxLength;
+    }
+
+    /**
+     * Returns the validation limits.
+     *
+     * @return the limits settings
+     */
+    public Limits getLimits() {
+        return limits;
     }
 
     /**
@@ -144,6 +175,206 @@ public class QrIvoProperties {
      */
     public Web getWeb() {
         return web;
+    }
+
+    /**
+     * Validation limits ({@code qr-ivo.limits.*}). A value set here beats the profile and the
+     * old top-level property.
+     */
+    public static class Limits {
+
+        /** Starting set of limits: strict, default or lenient. Other limits override it. */
+        private Profile profile = Profile.DEFAULT;
+
+        /** Largest amount allowed in one payment, e.g. 100000.00. Unset means no limit. */
+        private BigDecimal maxAmount;
+
+        /** Longest transaction note allowed, in characters. Unset means the profile's value. */
+        private Integer noteMaxLength;
+
+        /** Longest payee name allowed, in characters. Unset means the profile's value. */
+        private Integer payeeNameMaxLength;
+
+        /** Longest transaction ref allowed, in characters. Unset means the profile's value. */
+        private Integer transactionRefMaxLength;
+
+        /** Longest transaction ID allowed, in characters. Unset means the profile's value. */
+        private Integer transactionIdMaxLength;
+
+        /** Longest reference URL allowed, in characters. Unset means the profile's value. */
+        private Integer referenceUrlMaxLength;
+
+        /** Longest merchant, store or terminal ID allowed, in characters. Unset means the profile's value. */
+        private Integer merchantIdMaxLength;
+
+        /** Creates limits settings with default values. */
+        public Limits() {
+        }
+
+        /**
+         * Returns the limits profile.
+         *
+         * @return the profile
+         */
+        public Profile getProfile() {
+            return profile;
+        }
+
+        /**
+         * Sets the limits profile.
+         *
+         * @param profile the profile; {@code null} means {@link Profile#DEFAULT}
+         */
+        public void setProfile(Profile profile) {
+            this.profile = profile != null ? profile : Profile.DEFAULT;
+        }
+
+        /**
+         * Returns the maximum amount per payment.
+         *
+         * @return the maximum, or {@code null} if not set
+         */
+        public BigDecimal getMaxAmount() {
+            return maxAmount;
+        }
+
+        /**
+         * Sets the maximum amount per payment.
+         *
+         * @param maxAmount the maximum, or {@code null} to use the profile's value
+         */
+        public void setMaxAmount(BigDecimal maxAmount) {
+            this.maxAmount = maxAmount;
+        }
+
+        /**
+         * Returns the maximum note length.
+         *
+         * @return the maximum in characters, or {@code null} if not set
+         */
+        public Integer getNoteMaxLength() {
+            return noteMaxLength;
+        }
+
+        /**
+         * Sets the maximum note length.
+         *
+         * @param noteMaxLength the maximum in characters, or {@code null} to use the profile's value
+         */
+        public void setNoteMaxLength(Integer noteMaxLength) {
+            this.noteMaxLength = noteMaxLength;
+        }
+
+        /**
+         * Returns the maximum payee name length.
+         *
+         * @return the maximum in characters, or {@code null} if not set
+         */
+        public Integer getPayeeNameMaxLength() {
+            return payeeNameMaxLength;
+        }
+
+        /**
+         * Sets the maximum payee name length.
+         *
+         * @param payeeNameMaxLength the maximum in characters, or {@code null} to use the profile's value
+         */
+        public void setPayeeNameMaxLength(Integer payeeNameMaxLength) {
+            this.payeeNameMaxLength = payeeNameMaxLength;
+        }
+
+        /**
+         * Returns the maximum transaction ref length.
+         *
+         * @return the maximum in characters, or {@code null} if not set
+         */
+        public Integer getTransactionRefMaxLength() {
+            return transactionRefMaxLength;
+        }
+
+        /**
+         * Sets the maximum transaction ref length.
+         *
+         * @param transactionRefMaxLength the maximum in characters, or {@code null} to use the profile's value
+         */
+        public void setTransactionRefMaxLength(Integer transactionRefMaxLength) {
+            this.transactionRefMaxLength = transactionRefMaxLength;
+        }
+
+        /**
+         * Returns the maximum transaction ID length.
+         *
+         * @return the maximum in characters, or {@code null} if not set
+         */
+        public Integer getTransactionIdMaxLength() {
+            return transactionIdMaxLength;
+        }
+
+        /**
+         * Sets the maximum transaction ID length.
+         *
+         * @param transactionIdMaxLength the maximum in characters, or {@code null} to use the profile's value
+         */
+        public void setTransactionIdMaxLength(Integer transactionIdMaxLength) {
+            this.transactionIdMaxLength = transactionIdMaxLength;
+        }
+
+        /**
+         * Returns the maximum reference URL length.
+         *
+         * @return the maximum in characters, or {@code null} if not set
+         */
+        public Integer getReferenceUrlMaxLength() {
+            return referenceUrlMaxLength;
+        }
+
+        /**
+         * Sets the maximum reference URL length.
+         *
+         * @param referenceUrlMaxLength the maximum in characters, or {@code null} to use the profile's value
+         */
+        public void setReferenceUrlMaxLength(Integer referenceUrlMaxLength) {
+            this.referenceUrlMaxLength = referenceUrlMaxLength;
+        }
+
+        /**
+         * Returns the maximum merchant, store and terminal ID length.
+         *
+         * @return the maximum in characters, or {@code null} if not set
+         */
+        public Integer getMerchantIdMaxLength() {
+            return merchantIdMaxLength;
+        }
+
+        /**
+         * Sets the maximum merchant, store and terminal ID length.
+         *
+         * @param merchantIdMaxLength the maximum in characters, or {@code null} to use the profile's value
+         */
+        public void setMerchantIdMaxLength(Integer merchantIdMaxLength) {
+            this.merchantIdMaxLength = merchantIdMaxLength;
+        }
+
+        /** A named starting set of limits. */
+        public enum Profile {
+
+            /** The 0.1.0 limits. */
+            STRICT,
+
+            /** The recommended limits; currently the same as {@link #STRICT}. */
+            DEFAULT,
+
+            /** Longer notes (80 characters). Some UPI apps may shorten or reject them. */
+            LENIENT;
+
+            UpiValidator.Limits toLimits() {
+                return switch (this) {
+                    case STRICT -> UpiValidator.Limits.strict();
+                    case DEFAULT -> UpiValidator.Limits.defaults();
+                    case LENIENT -> UpiValidator.Limits.lenient();
+                };
+            }
+        }
     }
 
     /** Default QR code settings ({@code qr-ivo.qr.*}). */

@@ -176,6 +176,15 @@ class UpiQrGeneratorTest {
         assertThat(decode(readPng(png))).isEqualTo(link);
     }
 
+    @Test
+    void linkWithEveryParamScansBack() throws Exception {
+        String link = UpiLinkBuilder.build(UpiMerchantParamsTest.everyParam().build());
+        QrOptions options = QrOptions.ofSize(600);
+
+        assertThat(decode(readPng(UpiQrGenerator.png(link, options)))).isEqualTo(link);
+        assertThat(decode(renderSvg(UpiQrGenerator.svg(link, options), 8))).isEqualTo(link);
+    }
+
     // ---------- PNG: format ----------
 
     @Test
