@@ -267,10 +267,16 @@ qr-ivo:
 
 ### Beans
 - `PaymentService`, `ReferenceGenerator`, `PaymentStore` (memory or JDBC), `RazorpayGateway` (only if enabled), `StatementReconciler`.
-- `JdbcPaymentStore` (optional `spring-jdbc`): table `qr_ivo_payment` with a unique index on `reference` and on `(order_id)` where status is PENDING (or check it in code if the DB can't), plus a `version` column. Ship `schema-h2.sql`, `schema-postgresql.sql`, `schema-mysql.sql`. Don't auto-run them; document how (Flyway/Liquibase or `spring.sql.init`).
-- `transition(...)` = one `UPDATE ... WHERE id = ? AND status = ? AND version = ?`; 0 rows updated = someone else won.
-- Spring events published after commit: `QrIvoPaymentPaidEvent`, `QrIvoPaymentExpiredEvent`, `QrIvoPaymentNeedsReviewEvent`. The app's `@EventListener` / `@TransactionalEventListener` marks its order as paid.
-- Scheduler (only when payments are enabled): expire overdue requests (and close their Razorpay QR); poll Razorpay for `PENDING` gateway requests every `poll-interval`.
+- `JdbcPaymentStore` (optional `spring-jdbc`): table `qr_ivo_payment` with a unique index on `reference` and on `(order_id)` where status is PENDING (or check it in code if the DB can't), plus a `version` column. Besides the basic `PaymentRequest` fields it needs:
+  - `note` (nullable, up to 500 chars): the app's full note, not the shortened one in the link.
+  - `notified_at` (nullable).
+  - The pending notification, all null when nothing is pending: `pending_events` (e.g. `PAID,NEEDS_REVIEW`), `notify_attempts`, `next_notify_at`. Index `next_notify_at` for `findNotificationsDue(now)`. `next_notify_at` is also null after the last attempt, while `pending_events` stays set.
+  - Reviews go in a second table, `qr_ivo_payment_review`: `payment_id` (foreign key), `position` (keeps them oldest first), `reason`, `source`, `external_id`, `paid_amount`, `recorded_at`. Primary key (`payment_id`, `position`).
+  - Ship `schema-h2.sql`, `schema-postgresql.sql`, `schema-mysql.sql`. Don't auto-run them; document how (Flyway/Liquibase or `spring.sql.init`).
+- `transition(...)` = one `UPDATE ... WHERE id = ? AND status = ? AND version = ?`; 0 rows updated = someone else won. New review rows are inserted in the **same transaction**, and only if that `UPDATE` changed a row.
+- Spring events published after commit: `QrIvoPaymentPaidEvent`, `QrIvoPaymentExpiredEvent`, `QrIvoPaymentNeedsReviewEvent`. The app's plain `@EventListener` marks its order as paid.
+  - **Warning:** `@TransactionalEventListener` and `@Async` listeners hide failures from qr-ivo, so a failed order update would **not** be retried. Put this warning in the README too, in the same phase that adds the events.
+- Scheduler (only when payments are enabled): expire overdue requests (and close their Razorpay QR); call `paymentService.redeliverPending(now)` every minute, so listeners that failed or were missed in a crash are called again; poll Razorpay for `PENDING` gateway requests every `poll-interval`.
 
 ### Endpoints
 | Method + path | What | Notes |
@@ -285,10 +291,11 @@ qr-ivo:
 - Same headers and error format as 0.1.0. The exception handler stays local to qr-ivo's controllers.
 
 ### Tests
-- Memory and JDBC (H2) stores pass the **same** contract test suite.
+- Memory and JDBC (H2) stores pass the **same** contract test suite, including `note`, `notifiedAt`, the pending notification and several reviews surviving a round trip.
+- A listener that throws once is called again by the scheduler, and `notified_at` is then set in the database.
 - Startup failures for missing secrets.
 - Webhook endpoint with a real HMAC; a bad signature → 400, nothing changes.
-- Events fire once, after commit.
+- Events fire at least once, after commit; listeners must be idempotent.
 - Expiry job closes the Razorpay QR (WireMock).
 - Everything still runs on Spring Boot 3.5 and 4.2.
 - ✅ **Done when:** a test app goes create → QR → webhook → `PAID` event, using H2 and WireMock.
