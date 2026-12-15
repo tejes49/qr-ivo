@@ -1,5 +1,6 @@
 package io.github.tejes49.qrivo.sample;
 
+import io.github.tejes49.qrivo.spring.QrIvoProperties;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -28,9 +29,11 @@ class StartupBanner implements ApplicationListener<ApplicationReadyEvent> {
     private static final Logger log = LoggerFactory.getLogger(StartupBanner.class);
 
     private final Environment env;
+    private final QrIvoProperties properties;
 
-    StartupBanner(Environment env) {
+    StartupBanner(Environment env, QrIvoProperties properties) {
         this.env = env;
+        this.properties = properties;
     }
 
     @Override
@@ -45,14 +48,22 @@ class StartupBanner implements ApplicationListener<ApplicationReadyEvent> {
         for (String ip : lan) {
             banner.append("    On your phone:     http://").append(ip).append(':').append(port).append('\n');
         }
-        banner.append("    Payee:             ").append(env.getProperty("qr-ivo.payee-name"))
-                .append(" <").append(env.getProperty("qr-ivo.payee-vpa")).append(">\n");
+        if (properties.getPayees().isEmpty()) {
+            appendPayee(banner, "Payee:  ", properties.getPayeeName(), properties.getPayeeVpa());
+        }
+        properties.getPayees().forEach((id, payee) ->
+                appendPayee(banner, "Payee " + id + ":", payee.getName(), payee.getVpa()));
         log.info(banner.toString());
 
-        if (DEMO_VPA.equals(env.getProperty("qr-ivo.payee-vpa"))) {
+        if (properties.getPayees().isEmpty() && DEMO_VPA.equals(properties.getPayeeVpa())) {
             log.warn("Using the placeholder UPI ID '{}'. Do NOT pay this QR code: it may belong to"
                     + " a stranger. Set QR_IVO_PAYEE_VPA and QR_IVO_PAYEE_NAME to your own.", DEMO_VPA);
         }
+    }
+
+    private static void appendPayee(StringBuilder banner, String label, String name, String vpa) {
+        banner.append("    ").append(label).append("           ").append(name)
+                .append(" <").append(vpa).append(">\n");
     }
 
     /** Site-local IPv4 addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x) of interfaces that are up. */

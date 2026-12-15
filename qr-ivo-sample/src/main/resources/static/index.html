@@ -14,8 +14,8 @@
     .sub { color: var(--muted); margin: 0 0 20px; font-size: .95rem; }
     .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
     label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 4px; }
-    input { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #c9c9ce; border-radius: 8px; margin-bottom: 12px; }
-    input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+    input, select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #c9c9ce; border-radius: 8px; margin-bottom: 12px; background: #fff; color: inherit; }
+    input:focus, select:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
     button, .pay { display: block; width: 100%; font: inherit; font-weight: 600; text-align: center;
                    padding: 12px; border-radius: 8px; border: 0; cursor: pointer; text-decoration: none; }
     button { background: var(--ink); color: #fff; }
@@ -43,6 +43,10 @@
   </div>
 
   <form id="form" class="card" novalidate>
+    <div id="payee-field" hidden>
+      <label for="payee">Pay to</label>
+      <select id="payee" name="payee"></select>
+    </div>
     <label for="amount">Amount (₹)</label>
     <input id="amount" name="amount" inputmode="decimal" value="1" autocomplete="off"
            placeholder="Leave empty to let the payer type it">
@@ -78,6 +82,7 @@
     const note = $("note").value.trim();
     if (amount) params.set("amount", amount);
     if (note) params.set("note", note);
+    if ($("payee").value) params.set("payee", $("payee").value);   // an ID, never a UPI ID
     return params.toString();
   }
 
@@ -141,8 +146,19 @@
     $("result").hidden = false;
   }
 
+  /** Fills the dropdown. With a single payee the list is empty and the field stays hidden. */
+  async function loadPayees() {
+    const response = await fetch("/payees");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const payees = await response.json();
+    $("payee").replaceChildren(...payees.map((p) => new Option(p.name, p.id)));
+    $("payee-field").hidden = payees.length === 0;
+  }
+
   $("form").addEventListener("submit", generate);
-  generate();
+  // Redraw at once, so the QR on screen always belongs to the payee in the dropdown.
+  $("payee").addEventListener("change", () => { $("result").hidden = true; generate(); });
+  loadPayees().then(() => generate(), (e) => showErrors(["Could not load the payees: " + e.message]));
 </script>
 </body>
 </html>

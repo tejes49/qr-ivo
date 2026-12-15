@@ -17,6 +17,9 @@
 - **Builds correct `upi://pay` links** from your UPI ID, an amount and a note, with clear errors for bad input.
 - **Draws QR codes** as PNG or SVG that any UPI app (GPay, PhonePe, Paytm, BHIM, bank apps) can scan, with the amount already filled in.
 - **Spring Boot auto-configuration**: a ready `QrIvo` bean and a ready `GET /qr-ivo/qr` endpoint. No API keys, no sign-up, works fully offline.
+- **More when you need it** (from 0.2.0): [several payees](#several-payees-from-020), [merchant link params](#more-link-params-from-020), [limit profiles](#limits-and-profiles) and [signed links](#signed-links-from-020).
+
+Coming from 0.1.0? See [Upgrading from 0.1.0](#upgrading-from-010) and the [changelog](CHANGELOG.md).
 
 <!-- TODO: add a screenshot of the sample app here (docs/sample.png) after the real-phone test. -->
 
@@ -81,7 +84,7 @@ If the config is wrong, the app **fails at startup** with a message naming the p
 Invalid qr-ivo configuration: qr-ivo.payee-vpa: Invalid UPI ID 'shop@': expected format name@bank
 ```
 
-If `qr-ivo.payee-vpa` is not set at all, qr-ivo does nothing and creates no beans.
+If no payee is configured at all (`payee-vpa`, `payees` or `default-payee`), qr-ivo does nothing and creates no beans.
 
 ## REST endpoints
 
@@ -99,6 +102,7 @@ All parameters are optional:
 | `amount` | Amount in rupees, e.g. `499` or `499.50`. Leave out to let the customer type it. | none |
 | `note` | Note shown to the customer | none |
 | `ref` | Your transaction reference, e.g. an order ID (letters, digits, `-`, `_`) | none |
+| `payee` | ID of a [configured payee](#several-payees-from-020), never a UPI ID (from 0.2.0) | the default payee |
 | `format` | `png` or `svg` (`/qr` only) | `png` |
 | `size` | Width and height in pixels, up to `qr-ivo.web.max-size` (`/qr` only) | `qr-ivo.qr.size` |
 
@@ -116,11 +120,13 @@ Bad input returns `400` with every problem listed:
 
 Security by design:
 
-- **There is no payee parameter.** The payee always comes from your config, so nobody can use
-  your server to make QR codes that pay someone else. A `?pa=…` in the request is ignored.
+- **A request can never supply a UPI ID.** The `payee` parameter only picks one of the payees you set up,
+  by ID, so nobody can use your server to make QR codes that pay someone else. A `?pa=…` in the request is ignored.
+- An unknown, blank or not-allowed `payee` returns `404` in the same JSON format. It never falls back to the
+  default payee. Use `qr-ivo.web.allowed-payees` to limit which IDs a request may name.
 - Responses carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 - Requested sizes are capped (`qr-ivo.web.max-size`) and absurd amounts are rejected before any work is done.
-- The 400 handler applies **only** to qr-ivo's own endpoints; your app's error handling is untouched.
+- The error handler applies **only** to qr-ivo's own endpoints; your app's error handling is untouched.
 
 Want different endpoints? Define your own `QrIvoController` bean and qr-ivo's backs off.
 
@@ -154,6 +160,100 @@ String svg = UpiQrGenerator.svg(link, QrOptions.ofSize(500));
 
 Optional limits: `.limits(UpiValidator.Limits.defaults().withMaxAmount(new BigDecimal("1000")).withNoteMaxLength(80))`.
 
+## Several payees (from 0.2.0)
+
+One app can collect money for more than one payee, e.g. a marketplace and its sellers:
+
+```yaml
+qr-ivo:
+  default-payee: buildkart
+  payees:
+    buildkart:
+      vpa: ${BUILDKART_VPA}
+      name: BuildKart
+      merchant-code: "5211"
+    painter-ravi:
+      vpa: ${RAVI_VPA}
+      name: Ravi Painting Works
+```
+
+```java
+String link = qrIvo.link(new BigDecimal("499"), "Order 123");               // the default payee
+String ravi = qrIvo.forPayee("painter-ravi").link(new BigDecimal("499"), "Painting");
+```
+
+```html
+<img src="/qr-ivo/qr?payee=painter-ravi&amount=499" alt="Scan to pay Ravi ₹499">
+```
+
+- Each payee can also set `mode`, `org-id`, `merchant-id`, `store-id` and `terminal-id`.
+- `forPayee` throws `QrIvoException` for an unknown ID; `findPayee` returns an empty `Optional` instead.
+- `default-payee` is optional if there is only one payee or one is called `default`. The payee from
+  `qr-ivo.payee-vpa` has the ID `default`, and you can use it together with `payees`.
+- Top-level `merchant-code`, `mode` and `org-id` belong to the `payee-vpa` payee. Without `payee-vpa`, they
+  fill in what the default payee leaves out. Other payees never inherit them.
+- Every configured payee is checked at startup, and errors name the property, e.g.
+  `qr-ivo.payees.painter-ravi.vpa: Invalid UPI ID …`.
+
+> [!IMPORTANT]
+> **Build and use a payment with the same `forPayee(...)` result.** The money goes to the payee *inside* the
+> payment, not to the one you call `link` or `qrPng` on.
+
+```java
+QrIvo ravi = qrIvo.forPayee("painter-ravi");
+UpiPayment payment = ravi.payment()          // not qrIvo.payment(): that one pays the default payee
+        .amount(new BigDecimal("499")).transactionRef("ORD123").build();
+byte[] png = ravi.qrPng(payment);
+```
+
+### Payees from your database
+
+Define a `PayeeRegistry` bean. It replaces the configured payees for `forPayee(id)` and the `payee` parameter:
+
+```java
+@Bean
+PayeeRegistry sellers(SellerRepository sellers) {
+    return id -> sellers.findActiveById(id)
+            .map(s -> Payee.builder(id).vpa(s.getUpiId()).name(s.getShopName()).build());
+}
+```
+
+- The ID may come straight from a web request. Return only payees who may receive money right now.
+- You still need `payee-vpa`, `payees` or `default-payee` in config. The default payee comes from config if it
+  is defined there, otherwise from your registry, at startup.
+- Registry payees are checked each time they are looked up. The endpoints answer a bad one with `500`.
+- To keep the configured payees as well, create a `new ConfigPayeeRegistry(properties)` (from the `QrIvoProperties`
+  bean) inside yours and ask it first.
+
+## More link params (from 0.2.0)
+
+`UpiPayment` supports the params merchant accounts use. All are optional:
+
+| Param | Builder method | Rule |
+|---|---|---|
+| `tid` | `transactionId` | Letters, digits, `-`, `_`; max 35 |
+| `url` | `referenceUrl` | Full `https://` URL; max 256 |
+| `mam` | `minimumAmount` | Same rules as the amount, and not more than it |
+| `mode` | `mode` | 2 digits, e.g. `01` static QR, `02` secure QR, `04` intent, `05` secure intent |
+| `purpose` | `purpose` | 2 digits |
+| `orgid` | `orgId` | 6 digits |
+| `mid`, `msid`, `mtid` | `merchantId`, `storeId`, `terminalId` | Letters and digits; max 20 |
+
+```java
+UpiPayment payment = qrIvo.payment()
+        .amount(new BigDecimal("499"))
+        .minimumAmount(new BigDecimal("100"))
+        .transactionRef("ORD123")
+        .referenceUrl("https://shop.example/orders/123")
+        .build();
+```
+
+**A transaction ref is required** as soon as `mode`, `orgid`, `mid`, `msid` or `mtid` is set, whether on the
+payment or in the payee's config. `qrIvo.link(amount, note)` has no ref, so use `payment()` for such payees,
+and pass `ref` to the endpoints. Use values from your bank or PSP; don't make them up.
+
+In YAML, put codes in quotes: without them, `mode: 05` is read as the number 5 and rejected.
+
 ## Signed links (from 0.2.0)
 
 Some merchant setups need links with a `sign` parameter. qr-ivo can add it using your RSA private key
@@ -176,7 +276,7 @@ qr-ivo:
 ```
 
 Every link and QR code is then signed. If the key can't be read, or `mode` or `org-id` is missing, the app
-fails at startup. Keep the key file out of your repository and readable only by the app.
+fails at startup; with [several payees](#several-payees-from-020), each needs its own. Keep the key file out of your repository and readable only by the app.
 
 Signed links also need a **transaction ref**. Use `qrIvo.payment()...transactionRef("ORD123").build()`
 instead of `qrIvo.link(amount, note)`, and always pass `ref` to the endpoints. Without it you get a
@@ -192,13 +292,22 @@ A signature makes the QR code denser, so use a larger `size` if phones struggle 
 
 | Property | Default | Description |
 |---|---|---|
-| `qr-ivo.payee-vpa` | — | **Required.** Your UPI ID, e.g. `shop@okaxis`. Without it qr-ivo stays off. |
-| `qr-ivo.payee-name` | — | **Required.** Name shown to the customer (max 99 characters, a conservative default). |
+| `qr-ivo.payee-vpa` | — | **Required**, unless you use `payees`. Your UPI ID, e.g. `shop@okaxis`. |
+| `qr-ivo.payee-name` | — | **Required** with `payee-vpa`. Name shown to the customer. |
 | `qr-ivo.merchant-code` | — | 4-digit merchant category code. Merchant UPI accounts only. |
-| `qr-ivo.max-amount` | no limit | Largest amount per payment, e.g. `100000.00`. |
-| `qr-ivo.note-max-length` | `50` | Longest note allowed, in characters. A conservative default; raise or lower it to suit your UPI apps. |
-| `qr-ivo.mode` | — | 2-digit UPI mode added to every link, e.g. `"05"`. Required for signing; makes `ref` required. From 0.2.0. |
-| `qr-ivo.org-id` | — | 6-digit organisation ID added to every link. Required for signing; makes `ref` required. From 0.2.0. |
+| `qr-ivo.mode` | — | 2-digit UPI mode, e.g. `"05"`. Required for signing; makes `ref` required. From 0.2.0. |
+| `qr-ivo.org-id` | — | 6-digit organisation ID. Required for signing; makes `ref` required. From 0.2.0. |
+| `qr-ivo.payees.<id>.*` | — | More payees: `vpa`, `name`, and optionally `merchant-code`, `mode`, `org-id`, `merchant-id`, `store-id`, `terminal-id`. From 0.2.0; see [Several payees](#several-payees-from-020). |
+| `qr-ivo.default-payee` | `default`, or the only payee | ID of the payee used when none is named. From 0.2.0. |
+| `qr-ivo.limits.profile` | `default` | `strict`, `default` or `lenient`. From 0.2.0; see [Limits and profiles](#limits-and-profiles). |
+| `qr-ivo.limits.max-amount` | no limit | Largest amount per payment, e.g. `100000.00`. |
+| `qr-ivo.limits.note-max-length` | `50` | Longest note, in characters. |
+| `qr-ivo.limits.payee-name-max-length` | `99` | Longest payee name. |
+| `qr-ivo.limits.transaction-ref-max-length` | `35` | Longest transaction ref. |
+| `qr-ivo.limits.transaction-id-max-length` | `35` | Longest transaction ID. |
+| `qr-ivo.limits.reference-url-max-length` | `256` | Longest reference URL. |
+| `qr-ivo.limits.merchant-id-max-length` | `20` | Longest merchant, store or terminal ID. |
+| `qr-ivo.max-amount`, `qr-ivo.note-max-length` | — | **Deprecated** since 0.2.0. Still work; use `qr-ivo.limits.*`. |
 | `qr-ivo.signing.private-key-location` | — | RSA private key (unencrypted PKCS#8 PEM) that signs links. From 0.2.0; see [Signed links](#signed-links-from-020). |
 | `qr-ivo.qr.size` | `300` | QR width and height in pixels (100–1000). |
 | `qr-ivo.qr.margin` | `2` | Quiet zone around the code, in modules (0–20). |
@@ -206,23 +315,47 @@ A signature makes the QR code denser, so use a larger `size` if phones struggle 
 | `qr-ivo.web.enabled` | `true` | Expose the REST endpoints. |
 | `qr-ivo.web.base-path` | `/qr-ivo` | Base path of the endpoints. |
 | `qr-ivo.web.max-size` | `1000` | Largest `size` a request may ask for (100–1000). |
+| `qr-ivo.web.allowed-payees` | every payee | IDs the `payee` parameter may name. Requests without it still use the default payee. From 0.2.0. |
 
 IntelliJ and VS Code auto-complete these in `application.yml`.
 
-### Validation limits
+### Limits and profiles
 
 The length limits are **conservative defaults**, not numbers quoted from NPCI's UPI linking
 specification. They were chosen to work in common UPI apps and were checked with real ₹1
 payments in GPay and PhonePe. UPI apps may still shorten a long name or note on screen.
 
+A profile (from 0.2.0) is a starting set of limits. Any single limit can be changed on top of it:
+
+```yaml
+qr-ivo:
+  limits:
+    profile: lenient          # strict | default | lenient
+    max-amount: 100000.00
+    note-max-length: 60       # overrides the profile
+```
+
+| Profile | Limits |
+|---|---|
+| `strict` | The 0.1.0 values, shown below |
+| `default` | Currently the same as `strict` |
+| `lenient` | Same, but notes up to 80 characters. Some UPI apps may shorten or reject them |
+
+**Which setting wins:** `qr-ivo.limits.*`, then the deprecated `qr-ivo.max-amount` and `qr-ivo.note-max-length`,
+then the profile.
+
 | Field | Rule | Configurable? |
 |---|---|---|
 | UPI ID (`pa`) | `name@bank`: 2–256 of `a-z A-Z 0-9 . _ -`, then `@`, then 2–64 letters/digits | No |
-| Payee name (`pn`) | Not blank, max **99** characters | No |
-| Note (`tn`) | Max **50** characters by default | **Yes**: `qr-ivo.note-max-length` (or `Limits.withNoteMaxLength` in plain Java) |
-| Transaction ref (`tr`) | Max **35** characters: letters, digits, `-`, `_` | No |
+| Payee name (`pn`) | Not blank, max **99** characters | Length |
+| Note (`tn`) | Max **50** characters | Length |
+| Transaction ref (`tr`) | Max **35** characters: letters, digits, `-`, `_` | Length |
 | Merchant code (`mc`) | Exactly 4 digits | No |
-| Amount (`am`) | > 0, at most 2 decimal places, at most `qr-ivo.max-amount` if set, and never above ₹99,999,999.99 (a hard cap that rejects absurd input) | `max-amount` only |
+| Amount (`am`) | > 0, at most 2 decimal places, at most `max-amount` if set | `max-amount` |
+| Any amount | Never above ₹99,999,999.99: a hard cap that rejects absurd input | No, in any profile |
+
+The other params are in [More link params](#more-link-params-from-020); their lengths are configurable too.
+In plain Java, use `UpiValidator.Limits.strict()`, `.defaults()` or `.lenient()` and its `with…` methods.
 
 Lengths count Unicode code points, not UTF-8 bytes, so Hindi or Tamil text isn't counted three times over.
 Each QR module gets at least 2 pixels, so a very long name or note needs a bigger `size`;
@@ -255,12 +388,39 @@ QR_IVO_PAYEE_VPA=yourname@okhdfcbank QR_IVO_PAYEE_NAME="Your Name" \
 It prints a `http://192.168.x.x:8080` address you can open on a phone on the same Wi-Fi.
 Without the environment variables it uses a placeholder UPI ID and warns you not to pay it.
 
+For two payees and a dropdown to switch between them, set these four variables instead:
+
+```bash
+QR_IVO_PAYEE_A_VPA=first@okhdfcbank  QR_IVO_PAYEE_A_NAME="First Payee" \
+QR_IVO_PAYEE_B_VPA=second@okaxis     QR_IVO_PAYEE_B_NAME="Second Payee" \
+  java -jar qr-ivo-sample/target/qr-ivo-sample-*.jar
+```
+
+The sample refuses amounts above ₹100.
+
+## Upgrading from 0.1.0
+
+Change the version to `0.2.0`. Your configuration and code keep working, and the same input gives exactly the
+same links. Worth knowing:
+
+- **Deprecated properties:** move `qr-ivo.max-amount` and `qr-ivo.note-max-length` under `qr-ivo.limits`. The old
+  ones still work, and your IDE will point them out.
+- **New in requests:** the endpoints now accept `?payee=<id>`. With only `payee-vpa` configured, the only known
+  ID is `default`. If you add payees that shouldn't be public, set `qr-ivo.web.allowed-payees`.
+- **Record patterns:** `UpiPayment` and `UpiValidator.Limits` have more components. The old constructors still
+  work, but patterns like `case UpiPayment(var vpa, …)` need updating.
+- **Custom endpoints:** if you subclass `QrIvoController`, override the new `qr` and `link` methods that take a
+  `payee`; overriding the old ones no longer affects requests.
+- **Signing is off** unless you configure a key.
+
+The full list is in the [changelog](CHANGELOG.md).
+
 ## Roadmap
 
-- **0.2.0:** logo in the middle of the QR, custom colours, Base64 data-URL helper (`data:image/png;base64,...`)
-- **0.3.0:** Thymeleaf helper, e.g. `<img th:src="${#qrivo.qr(499)}">`
-- **0.4.0:** optional app-specific links (GPay / PhonePe), after testing on real phones
-- **Later:** printable "Scan & Pay" poster (PDF) with shop name and QR
+- **0.3.0:** optional payment tracking: payment status, Razorpay QR codes and webhooks, and matching bank
+  statements, so an app can confirm payments from a trusted source
+- **Later:** logo in the middle of the QR, custom colours, Base64 data-URL helper, Thymeleaf helper,
+  app-specific links (GPay / PhonePe), printable "Scan & Pay" poster
 
 ## License
 

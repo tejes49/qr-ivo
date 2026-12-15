@@ -1,18 +1,51 @@
 # qr-ivo sample app.
-# Your UPI ID comes from environment variables. Never write a real UPI ID in this file.
-#   QR_IVO_PAYEE_VPA   e.g. yourname@okhdfcbank
-#   QR_IVO_PAYEE_NAME  e.g. Your Name
+# UPI IDs come from environment variables. Never write a real UPI ID in this file.
+#
+# One payee:
+#   QR_IVO_PAYEE_VPA     e.g. yourname@okhdfcbank
+#   QR_IVO_PAYEE_NAME    e.g. Your Name
+#
+# Two payees, with a dropdown on the page (set all four):
+#   QR_IVO_PAYEE_A_VPA, QR_IVO_PAYEE_A_NAME
+#   QR_IVO_PAYEE_B_VPA, QR_IVO_PAYEE_B_NAME
+# Setting any of these turns on the "two-payees" profile, see QrIvoSampleApplication.
 
 server:
   address: 0.0.0.0          # listen on all interfaces, so a phone on the same Wi-Fi can connect
   port: ${PORT:8080}
 
 qr-ivo:
-  payee-vpa: ${QR_IVO_PAYEE_VPA:demo@upi}
-  payee-name: ${QR_IVO_PAYEE_NAME:qr-ivo Demo}
-  max-amount: 100           # demo safety net: no test payment above ₹100
+  limits:
+    max-amount: 100         # demo safety net: no test payment above ₹100
   qr:
     size: 300
   web:
     enabled: true
     base-path: /qr-ivo
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "!two-payees"
+
+qr-ivo:
+  payee-vpa: ${QR_IVO_PAYEE_VPA:demo@upi}
+  payee-name: ${QR_IVO_PAYEE_NAME:qr-ivo Demo}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: two-payees
+
+# No placeholder payee here: a missing variable stops the app with an error naming the property.
+qr-ivo:
+  default-payee: a
+  payees:
+    a:
+      vpa: ${QR_IVO_PAYEE_A_VPA:}
+      name: ${QR_IVO_PAYEE_A_NAME:}
+    b:
+      vpa: ${QR_IVO_PAYEE_B_VPA:}
+      name: ${QR_IVO_PAYEE_B_NAME:}
