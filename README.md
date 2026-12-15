@@ -266,6 +266,9 @@ Some merchant setups need links with a `sign` parameter. qr-ivo can add it using
 > Only enable signing with a key your PSP or bank has registered with NPCI.
 > A signature from an unregistered key can make UPI apps warn about or block the payment,
 > which is worse than an unsigned link. Signing is off by default.
+>
+> Tested Dec 2026: Google Pay shows 'Cannot pay with this QR code' for a test link signed with an unregistered key
+> and a placeholder `orgid`.
 
 ```yaml
 qr-ivo:
