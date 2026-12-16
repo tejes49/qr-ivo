@@ -70,17 +70,7 @@ public class QrIvoController {
      * @throws QrIvoException if {@code maxSize} is out of range or below {@code qr-ivo.qr.size}
      */
     public QrIvoController(QrIvo qrIvo, int maxSize, Collection<String> allowedPayees) {
-        List<String> errors = new ArrayList<>();
-        if (maxSize < QrOptions.MIN_SIZE || maxSize > QrOptions.MAX_SIZE) {
-            errors.add("qr-ivo.web.max-size: " + maxSize + " must be between "
-                    + QrOptions.MIN_SIZE + " and " + QrOptions.MAX_SIZE);
-        } else if (qrIvo.qrOptions().size() > maxSize) {
-            errors.add("qr-ivo.web.max-size: " + maxSize + " is smaller than qr-ivo.qr.size "
-                    + qrIvo.qrOptions().size() + ", so the default QR could never be served");
-        }
-        if (!errors.isEmpty()) {
-            throw new QrIvoException("Invalid qr-ivo configuration", errors);
-        }
+        WebSupport.checkMaxSize(maxSize, qrIvo.qrOptions());
         this.qrIvo = qrIvo;
         this.maxSize = maxSize;
         this.allowedPayees = allowedPayees != null ? Set.copyOf(allowedPayees) : null;

@@ -67,12 +67,14 @@ public class QrIvoPaymentsController {
      * @param maxSize     the largest {@code size} a request may ask for ({@code qr-ivo.web.max-size})
      * @param gatewayOnly {@code true} if requests are paid through a gateway, so only its QR code may be shown
      * @param clock       the clock
+     * @throws QrIvoException if {@code maxSize} is out of range or below {@code qr-ivo.qr.size}
      */
     public QrIvoPaymentsController(PaymentService payments, PaymentStore store, QrOptions qrOptions, int maxSize,
                                    boolean gatewayOnly, Clock clock) {
         this.payments = Objects.requireNonNull(payments, "payments");
         this.store = Objects.requireNonNull(store, "store");
         this.qrOptions = Objects.requireNonNull(qrOptions, "qrOptions");
+        WebSupport.checkMaxSize(maxSize, qrOptions);
         this.maxSize = maxSize;
         this.gatewayOnly = gatewayOnly;
         this.clock = Objects.requireNonNull(clock, "clock");

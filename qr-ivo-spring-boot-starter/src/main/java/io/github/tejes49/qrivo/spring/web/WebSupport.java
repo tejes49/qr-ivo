@@ -19,6 +19,21 @@ final class WebSupport {
     private WebSupport() {
     }
 
+    /** Fails at startup if {@code qr-ivo.web.max-size} is out of range or below {@code qr-ivo.qr.size}. */
+    static void checkMaxSize(int maxSize, QrOptions defaults) {
+        String error = null;
+        if (maxSize < QrOptions.MIN_SIZE || maxSize > QrOptions.MAX_SIZE) {
+            error = "qr-ivo.web.max-size: " + maxSize + " must be between "
+                    + QrOptions.MIN_SIZE + " and " + QrOptions.MAX_SIZE;
+        } else if (defaults.size() > maxSize) {
+            error = "qr-ivo.web.max-size: " + maxSize + " is smaller than qr-ivo.qr.size "
+                    + defaults.size() + ", so the default QR could never be served";
+        }
+        if (error != null) {
+            throw new QrIvoException("Invalid qr-ivo configuration", List.of(error));
+        }
+    }
+
     static ResponseEntity<byte[]> ok(MediaType type, byte[] body) {
         return ResponseEntity.ok().headers(commonHeaders()).contentType(type).body(body);
     }

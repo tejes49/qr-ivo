@@ -806,7 +806,7 @@ public class QrIvoProperties {
     /** REST endpoint settings ({@code qr-ivo.web.*}). */
     public static class Web {
 
-        /** Whether to expose the /qr and /link endpoints (servlet web apps only). */
+        /** Whether to expose any qr-ivo endpoints, payments and webhook included (servlet web apps only). */
         private boolean enabled = true;
 
         /** Base path of the endpoints. */
@@ -820,6 +820,9 @@ public class QrIvoProperties {
          * the parameter always use the default payee.
          */
         private List<String> allowedPayees;
+
+        /** The /qr and /link endpoints. */
+        private final DirectLinks directLinks = new DirectLinks();
 
         /** Creates endpoint settings with default values. */
         public Web() {
@@ -895,6 +898,48 @@ public class QrIvoProperties {
          */
         public void setAllowedPayees(List<String> allowedPayees) {
             this.allowedPayees = allowedPayees;
+        }
+
+        /**
+         * Returns the settings of the {@code /qr} and {@code /link} endpoints.
+         *
+         * @return the direct link settings
+         */
+        public DirectLinks getDirectLinks() {
+            return directLinks;
+        }
+    }
+
+    /** Settings of the {@code /qr} and {@code /link} endpoints ({@code qr-ivo.web.direct-links.*}). */
+    public static class DirectLinks {
+
+        /**
+         * Whether to expose the /qr and /link endpoints, whose payments go straight to the UPI ID and are
+         * never confirmed. Default: true without Razorpay, false with it. The payment and webhook
+         * endpoints are not affected.
+         */
+        private Boolean enabled;
+
+        /** Creates direct link settings with default values. */
+        public DirectLinks() {
+        }
+
+        /**
+         * Returns whether the endpoints are enabled.
+         *
+         * @return the setting, or {@code null} if it isn't set: then on without Razorpay, off with it
+         */
+        public Boolean getEnabled() {
+            return enabled;
+        }
+
+        /**
+         * Sets whether the endpoints are enabled.
+         *
+         * @param enabled {@code true}, {@code false}, or {@code null} for the default
+         */
+        public void setEnabled(Boolean enabled) {
+            this.enabled = enabled;
         }
     }
 

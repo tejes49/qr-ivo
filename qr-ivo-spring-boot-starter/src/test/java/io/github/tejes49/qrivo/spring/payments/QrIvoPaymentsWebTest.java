@@ -17,6 +17,7 @@ import io.github.tejes49.qrivo.razorpay.RazorpayGateway;
 import io.github.tejes49.qrivo.razorpay.RazorpayWebhookVerifier;
 import io.github.tejes49.qrivo.spring.QrIvoAutoConfiguration;
 import io.github.tejes49.qrivo.spring.QrIvoWebAutoConfiguration;
+import io.github.tejes49.qrivo.spring.web.QrIvoController;
 import io.github.tejes49.qrivo.spring.web.QrIvoPaymentsController;
 import io.github.tejes49.qrivo.spring.web.QrIvoRazorpayWebhookController;
 import org.junit.jupiter.api.AfterAll;
@@ -51,6 +52,10 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -501,6 +506,129 @@ class QrIvoPaymentsWebTest {
                         .getStatus();
                 assertThat(status).isIn(404, 405);
             });
+        }
+    }
+
+    // ---------- qr-ivo.web.direct-links.enabled ----------
+
+    @Nested
+    class DirectLinks {
+
+        private static final String PROPERTY = "qr-ivo.web.direct-links.enabled";
+
+        /** Runs the test and returns the warnings that QrIvoWebAutoConfiguration logged. */
+        private List<String> warnings(WebApplicationContextRunner runner, MvcTest test) {
+            List<String> warnings = new CopyOnWriteArrayList<>();
+            Handler handler = new Handler() {
+                @Override
+                public void publish(LogRecord record) {
+                    if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+                        warnings.add(record.getMessage());
+                    }
+                }
+
+                @Override
+                public void flush() {
+                }
+
+                @Override
+                public void close() {
+                }
+            };
+            Logger logger = Logger.getLogger(QrIvoWebAutoConfiguration.class.getName());
+            logger.addHandler(handler);
+            try {
+                withMvc(runner, test);
+            } finally {
+                logger.removeHandler(handler);
+            }
+            return warnings;
+        }
+
+        private void expectDirectLinks(MockMvc mvc, int status) throws Exception {
+            mvc.perform(get("/qr-ivo/qr").param("amount", "499")).andExpect(status().is(status));
+            mvc.perform(get("/qr-ivo/link").param("amount", "499")).andExpect(status().is(status));
+        }
+
+        @Test
+        void onByDefaultWithoutRazorpay() {
+            List<String> warnings = warnings(runner(), (context, mvc) -> expectDirectLinks(mvc, 200));
+            assertThat(warnings).isEmpty();
+            withMvc(runner().withPropertyValues("qr-ivo.razorpay.enabled=false"),
+                    (context, mvc) -> expectDirectLinks(mvc, 200));
+        }
+
+        @Test
+        void offByDefaultWithRazorpayWhileTheOtherEndpointsWork() {
+            List<String> warnings = warnings(razorpayRunner(), (context, mvc) -> {
+                assertThat(context).doesNotHaveBean(QrIvoController.class);
+                expectDirectLinks(mvc, 404);
+                expectPaymentEndpointsWork(context, mvc);
+            });
+            assertThat(warnings).isEmpty();
+        }
+
+        @Test
+        void turnedOnWithRazorpayTheyWorkAndAWarningIsLogged() {
+            List<String> warnings = warnings(razorpayRunner().withPropertyValues(PROPERTY + "=true"),
+                    (context, mvc) -> {
+                        expectDirectLinks(mvc, 200);
+                        expectPaymentEndpointsWork(context, mvc);
+                    });
+            assertThat(warnings).singleElement().asString().contains(PROPERTY, "Razorpay", "/qr-ivo/qr",
+                    "/qr-ivo/link", "never confirms them").doesNotContain(KEY_SECRET).doesNotContain(WEBHOOK_SECRET);
+        }
+
+        @Test
+        void turnedOffWithoutRazorpayOnlyTheyDisappear() {
+            List<String> warnings = warnings(runner().withPropertyValues(PROPERTY + "=false"), (context, mvc) -> {
+                expectDirectLinks(mvc, 404);
+                PaymentRequest request = create(context, "ORD1");
+                mvc.perform(get("/qr-ivo/payments/" + request.id() + "/qr")).andExpect(status().isOk());
+                mvc.perform(get("/qr-ivo/payments/" + request.id() + "/status")).andExpect(status().isOk());
+            });
+            assertThat(warnings).isEmpty();
+        }
+
+        @Test
+        void anEmptyValueMeansTheDefault() {
+            withMvc(runner().withPropertyValues(PROPERTY + "="), (context, mvc) -> expectDirectLinks(mvc, 200));
+            withMvc(razorpayRunner().withPropertyValues(PROPERTY + "="),
+                    (context, mvc) -> expectDirectLinks(mvc, 404));
+        }
+
+        @Test
+        void webEnabledFalseStillTurnsEverythingOff() {
+            List<String> warnings = warnings(razorpayRunner().withPropertyValues("qr-ivo.web.enabled=false",
+                    PROPERTY + "=true"), (context, mvc) -> {
+                expectDirectLinks(mvc, 404);
+                assertThat(paymentEndpoints(context)).isEmpty();
+            });
+            assertThat(warnings).isEmpty();
+        }
+
+        @Test
+        void aBadMaxSizeStillStopsTheAppWhenTheyAreOff() {
+            for (String maxSize : List.of("5000", "200")) {     // out of range; below qr-ivo.qr.size
+                razorpayRunner().withPropertyValues("qr-ivo.web.max-size=" + maxSize).run(context ->
+                        assertThat(context).hasFailed().getFailure()
+                                .hasStackTraceContaining("qr-ivo.web.max-size: " + maxSize));
+            }
+        }
+
+        private void expectPaymentEndpointsWork(AssertableWebApplicationContext context, MockMvc mvc)
+                throws Exception {
+            razorpay.stubFor(post("/v1/payments/qr_codes").willReturn(okJson(TestSupport.qrCreated(QR_ID, 49900,
+                    clock.instant().plus(Duration.ofMinutes(30)), RAZORPAY_LINK))));
+            PaymentRequest request = context.getBean(RazorpayGateway.class).createQr(create(context, "ORD1"));
+            mvc.perform(get("/qr-ivo/payments/" + request.id() + "/qr")).andExpect(status().isOk());
+            String body = TestSupport.credited(QR_ID, request.reference(), 49900, "pay_Fake0001");
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(WEBHOOK)
+                            .contentType(MediaType.APPLICATION_JSON).content(body.getBytes(StandardCharsets.UTF_8))
+                            .header(RazorpayWebhookVerifier.SIGNATURE_HEADER, TestSupport.sign(body, WEBHOOK_SECRET)))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/qr-ivo/payments/" + request.id() + "/status"))
+                    .andExpect(content().string("{\"status\":\"PAID\"}"));
         }
     }
 

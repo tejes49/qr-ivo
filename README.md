@@ -88,7 +88,9 @@ If no payee is configured at all (`payee-vpa`, `payees` or `default-payee`), qr-
 
 ## REST endpoints
 
-Added automatically in servlet (Spring MVC) apps. Turn them off with `qr-ivo.web.enabled: false`.
+Added automatically in servlet (Spring MVC) apps. Turn them off with
+`qr-ivo.web.direct-links.enabled: false`. With Razorpay (from 0.3.0) they are
+[off unless you turn them on](#tracking-payments-in-spring-boot-from-030).
 
 | Method | Path | Returns |
 |---|---|---|
@@ -316,7 +318,8 @@ smaller dots. If phones struggle to scan it, use a larger `size` and test with t
 | `qr-ivo.qr.size` | `300` | QR width and height in pixels (100–1000). |
 | `qr-ivo.qr.margin` | `2` | Quiet zone around the code, in modules (0–20). |
 | `qr-ivo.qr.error-correction` | `M` | `L`, `M`, `Q` or `H`. Higher survives more damage but is denser. |
-| `qr-ivo.web.enabled` | `true` | Expose the REST endpoints. |
+| `qr-ivo.web.enabled` | `true` | Expose qr-ivo's REST endpoints. `false` turns off all of them, the payment and webhook endpoints included. |
+| `qr-ivo.web.direct-links.enabled` | `true`; `false` with Razorpay | Expose `/qr` and `/link`. Doesn't affect the payment and webhook endpoints. From 0.3.0. |
 | `qr-ivo.web.base-path` | `/qr-ivo` | Base path of the endpoints. |
 | `qr-ivo.web.max-size` | `1000` | Largest `size` a request may ask for (100–1000). |
 | `qr-ivo.web.allowed-payees` | every payee | IDs the `payee` parameter may name. Requests without it still use the default payee. From 0.2.0. |
@@ -539,6 +542,10 @@ void paid(QrIvoPaymentPaidEvent event) {
 - **With Razorpay, only Razorpay's QR code is shown.** The link from `PaymentService` pays your UPI ID directly,
   and Razorpay would never hear of it. Without a Razorpay QR yet, `/qr` answers `503` and never falls back to that
   link; once Razorpay's QR has closed, it answers `410`. If Razorpay sent only an image URL, `/qr` redirects to it.
+- **The plain `/qr-ivo/qr` and `/qr-ivo/link` endpoints are off with Razorpay**, for the same reason: payments
+  through them go straight to your UPI ID and are never confirmed. If you still need them, for example for a
+  donation page, set `qr-ivo.web.direct-links.enabled: true`; qr-ivo then logs a warning at startup. The `QrIvo`
+  bean works either way.
 - **The webhook** reads the body as raw bytes and checks `X-Razorpay-Signature` before anything parses it. In
   Razorpay's dashboard, add `https://your-app/qr-ivo/webhooks/razorpay` with the event `qr_code.credited` and the
   same webhook secret. With Spring Security, allow that path without login and without a CSRF token: the signature

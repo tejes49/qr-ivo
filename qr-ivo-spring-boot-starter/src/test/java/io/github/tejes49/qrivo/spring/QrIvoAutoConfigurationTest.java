@@ -350,7 +350,8 @@ class QrIvoAutoConfigurationTest {
                     "qr-ivo.payee-vpa", "qr-ivo.payee-name", "qr-ivo.merchant-code",
                     "qr-ivo.max-amount", "qr-ivo.note-max-length",
                     "qr-ivo.qr.size", "qr-ivo.qr.margin", "qr-ivo.qr.error-correction",
-                    "qr-ivo.web.enabled", "qr-ivo.web.base-path", "qr-ivo.web.max-size");
+                    "qr-ivo.web.enabled", "qr-ivo.web.base-path", "qr-ivo.web.max-size",
+                    "qr-ivo.web.direct-links.enabled");
 
             List<Map<String, Object>> payeeVpa =
                     JsonPath.read(json, "$.properties[?(@.name == 'qr-ivo.payee-vpa')]");

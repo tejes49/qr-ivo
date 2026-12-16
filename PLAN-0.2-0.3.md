@@ -340,7 +340,10 @@ qr-ivo:
 - CHANGELOG entry. Upgrade notes from 0.2.0.
 - The three new published artifacts: `qr-ivo-payments`, `qr-ivo-razorpay` (plus core and starter as before). Check the bundle lists all of them.
 - Release steps from CLAUDE.md Phase 7. Bump to `0.4.0-SNAPSHOT`.
-- ✅ **Done when:** a fresh project using only Maven Central artifacts completes a Razorpay test-mode payment.
+- ✅ **Done when** all of these are true:
+  - A live ₹1 Razorpay payment has marked an order `PAID` (Phase 16, layer 3). A test-mode payment isn't enough: test-mode QR codes can't be scanned.
+  - The JDBC contract tests (`PaymentStoreContract`) pass on a real PostgreSQL or MySQL database, e.g. with Testcontainers and Docker, using the shipped `schema-*.sql` file. H2's compatibility modes don't count.
+  - A fresh project using only Maven Central artifacts starts with payments and Razorpay enabled, and creates a payment request.
 
 ---
 
