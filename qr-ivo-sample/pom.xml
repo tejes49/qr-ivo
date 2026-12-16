@@ -29,6 +29,15 @@
             <groupId>io.github.tejes49</groupId>
             <artifactId>qr-ivo-spring-boot-starter</artifactId>
         </dependency>
+        <!-- Only for the demo checkout. Both stay off without the "checkout" profile. -->
+        <dependency>
+            <groupId>io.github.tejes49</groupId>
+            <artifactId>qr-ivo-payments</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.tejes49</groupId>
+            <artifactId>qr-ivo-razorpay</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>

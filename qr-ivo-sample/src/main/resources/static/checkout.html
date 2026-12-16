@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BuildKart demo checkout</title>
+  <style>
+    :root { --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e3e6; --brand: #0b6e4f; --bad: #b3261e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+           color: var(--ink); background: #f6f6f7; }
+    main { max-width: 420px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    h2 { font-size: 1rem; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: .95rem; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+    .total { border-top: 1px solid var(--line); margin: 6px 0 12px; font-weight: 700; }
+    button { display: block; width: 100%; font: inherit; font-weight: 600; padding: 12px; border-radius: 8px;
+             border: 0; cursor: pointer; background: var(--brand); color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    button.second { background: #fff; color: var(--ink); border: 1px solid #c9c9ce; margin-top: 8px; }
+    .qr { display: block; margin: 0 auto 12px; width: 100%; max-width: 300px; height: auto; }
+    .status { text-align: center; font-size: 1.3rem; font-weight: 700; padding: 12px; border-radius: 8px;
+              background: #fff4e5; }
+    .status.paid { background: #e3f4ec; color: var(--brand); }
+    .status.bad { background: #fdecea; color: var(--bad); }
+    .simulator { border: 2px dashed #c77700; }
+    .hint { color: var(--muted); font-size: .85rem; margin: 8px 0 0; }
+    .errors { background: #fdecea; color: var(--bad); border-radius: 8px; padding: 12px; margin: 0 0 16px; }
+    pre { font-size: .8rem; white-space: pre-wrap; word-break: break-all; margin: 12px 0 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>BuildKart</h1>
+  <p class="sub">qr-ivo demo checkout. Nothing is delivered.</p>
+
+  <p id="error" class="errors" role="alert" hidden></p>
+
+  <section id="cart" class="card" hidden>
+    <h2>Your cart</h2>
+    <div id="items"></div>
+    <div class="line total"><span>Total</span><span id="total"></span></div>
+    <button id="pay" type="button">Pay</button>
+  </section>
+
+  <section id="payment" class="card" hidden>
+    <h2>Order <span id="order"></span>, ₹<span id="amount"></span></h2>
+    <img id="qr" class="qr" alt="UPI payment QR code" width="300" height="300" hidden>
+    <div id="status" class="status" role="status"></div>
+    <p class="hint">This page asks for the payment's status every 3 seconds.</p>
+    <button id="again" class="second" type="button" hidden>New order</button>
+  </section>
+
+  <section id="simulator" class="card simulator" hidden>
+    <h2>Simulator (development only)</h2>
+    <p class="hint">There is no QR code to scan. These buttons send the webhook that Razorpay would send.</p>
+    <button type="button" class="second" data-scenario="PAID">Customer pays the right amount</button>
+    <button type="button" class="second" data-scenario="WRONG_AMOUNT">Customer pays ₹1 too much</button>
+    <button type="button" class="second" data-scenario="WRONG_SIGNATURE">Forged webhook (wrong signature)</button>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const TEXT = {
+    PENDING: ["PENDING: waiting for payment…", ""],
+    PAID: ["Paid ✓", "paid"],
+    NEEDS_REVIEW: ["NEEDS_REVIEW: we are checking your payment", "bad"],
+    EXPIRED: ["EXPIRED: this order was not paid in time", "bad"],
+    CANCELLED: ["CANCELLED", "bad"],
+  };
+  let simulator = false;
+  let payment = null;
+  let timer = null;
+
+  function showError(message) {
+    $("error").textContent = message || "";
+    $("error").hidden = !message;
+  }
+
+  function showStatus(status) {
+    const [text, style] = TEXT[status] || [status, "bad"];
+    if ($("status").textContent !== text) $("status").textContent = text;
+    $("status").className = "status " + style;
+    const open = status === "PENDING";
+    $("again").hidden = open;
+    if (!open) $("qr").hidden = true;
+  }
+
+  /** The page only reads the status. It can never decide that an order is paid. */
+  async function poll() {
+    const id = payment;
+    try {
+      const response = await fetch("/qr-ivo/payments/" + id + "/status");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const { status } = await response.json();
+      if (id !== payment) return;               // a new order was started meanwhile
+      showError("");
+      showStatus(status);
+      if (status !== "PENDING") return;         // finished: stop polling
+    } catch (e) {
+      if (id !== payment) return;
+      showError("Could not read the payment status, trying again: " + e.message);
+    }
+    timer = setTimeout(poll, 3000);
+  }
+
+  async function placeOrder() {
+    $("pay").disabled = true;
+    showError("");
+    try {
+      const response = await fetch("/checkout/orders", { method: "POST" });   // no price: the server knows it
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "HTTP " + response.status);
+      clearTimeout(timer);
+      payment = body.paymentId;
+      $("order").textContent = body.orderId;
+      $("amount").textContent = body.total;
+      $("log").textContent = "";
+      $("cart").hidden = true;
+      $("payment").hidden = false;
+      $("simulator").hidden = !simulator;
+      showStatus("PENDING");
+      if (!simulator) {
+        $("qr").src = "/qr-ivo/payments/" + payment + "/qr";
+        $("qr").hidden = false;
+      }
+      timer = setTimeout(poll, 3000);
+    } catch (e) {
+      showError("Could not place the order: " + e.message);
+    } finally {
+      $("pay").disabled = false;
+    }
+  }
+
+  async function simulate(scenario) {
+    try {
+      const response = await fetch("/dev/simulate-webhook/" + payment + "?scenario=" + scenario, { method: "POST" });
+      if (response.status === 403) throw new Error("open this page as http://localhost on the computer running the app");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const sent = await response.json();
+      $("log").textContent += scenario + ": the app answered " + sent.httpStatus + " " + sent.answer + "\n";
+    } catch (e) {
+      showError("Could not simulate the webhook: " + e.message);
+    }
+  }
+
+  async function loadCart() {
+    const response = await fetch("/checkout/cart");
+    if (response.status === 404) throw new Error("the checkout is off; start the app with the profile 'checkout'");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const cart = await response.json();
+    simulator = cart.simulator;
+    $("items").replaceChildren(...cart.items.map((item) => {
+      const line = document.createElement("div");
+      line.className = "line";
+      const name = document.createElement("span");
+      name.textContent = item.quantity + " × " + item.name;
+      const price = document.createElement("span");
+      price.textContent = "₹" + item.price + " each";
+      line.append(name, price);
+      return line;
+    }));
+    $("total").textContent = "₹" + cart.total;
+    $("pay").textContent = "Pay ₹" + cart.total;
+    $("cart").hidden = false;
+  }
+
+  $("pay").addEventListener("click", placeOrder);
+  $("again").addEventListener("click", () => {
+    clearTimeout(timer);
+    payment = null;
+    $("payment").hidden = true;
+    $("simulator").hidden = true;
+    $("cart").hidden = false;
+  });
+  document.querySelectorAll("[data-scenario]").forEach((button) =>
+    button.addEventListener("click", () => simulate(button.dataset.scenario)));
+  loadCart().catch((e) => showError("Could not load the cart: " + e.message));
+</script>
+</body>
+</html>

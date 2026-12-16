@@ -608,6 +608,37 @@ QR_IVO_PAYEE_B_VPA=second@okaxis     QR_IVO_PAYEE_B_NAME="Second Payee" \
 
 The sample refuses amounts above ₹100.
 
+### Demo checkout with a simulated payment
+
+The "BuildKart" checkout shows the whole flow: place an order, wait, and see it turn `PAID`. Razorpay's
+test-mode QR codes can't be scanned, so the sample can play Razorpay itself and send the app a correctly
+signed webhook. You need no Razorpay account, phone, tunnel or money; the keys below are made up.
+
+```bash
+mvn clean package -DskipTests
+export RAZORPAY_KEY_ID=rzp_test_madeup RAZORPAY_KEY_SECRET=madeup RAZORPAY_WEBHOOK_SECRET=any-test-secret
+java -jar qr-ivo-sample/target/qr-ivo-sample-0.3.0-SNAPSHOT.jar \
+  --spring.profiles.active=checkout,dev --sample.webhook-simulator.enabled=true
+```
+
+In Windows PowerShell:
+
+```powershell
+mvn clean package -DskipTests
+$env:RAZORPAY_KEY_ID = "rzp_test_madeup"
+$env:RAZORPAY_KEY_SECRET = "madeup"
+$env:RAZORPAY_WEBHOOK_SECRET = "any-test-secret"
+java -jar qr-ivo-sample/target/qr-ivo-sample-0.3.0-SNAPSHOT.jar "--spring.profiles.active=checkout,dev" "--sample.webhook-simulator.enabled=true"
+```
+
+Open <http://localhost:8080> on the same computer, press **Pay ₹1.00**, then **Customer pays the right amount**.
+Within 3 seconds `PENDING` becomes **Paid ✓**. The other buttons send a wrong amount (needs review) and a forged
+signature (refused, nothing changes).
+
+The simulator marks orders as paid without money, so it is off by default, needs the profile `dev` **and** its own
+property, and only answers requests from the same computer. The app refuses to start if it is on with a `prod` or
+`production` profile, or with a key that doesn't start with `rzp_test_`. Don't copy it into a real app.
+
 ## Upgrading from 0.1.0
 
 Change the version to `0.2.0`. Your configuration and code keep working, and the same input gives exactly the

@@ -49,3 +49,25 @@ qr-ivo:
     b:
       vpa: ${QR_IVO_PAYEE_B_VPA:}
       name: ${QR_IVO_PAYEE_B_NAME:}
+
+---
+# The BuildKart demo checkout (checkout.html), off unless you start with the profile "checkout".
+# Keys and secrets only ever come from environment variables.
+spring:
+  config:
+    activate:
+      on-profile: checkout
+
+qr-ivo:
+  payments:
+    enabled: true
+    store: memory           # a demo: orders are gone after a restart
+    reference-prefix: BK
+  razorpay:
+    enabled: true
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+
+# To pay an order without Razorpay (development only, see WebhookSimulator), also use the profile "dev"
+# and start with --sample.webhook-simulator.enabled=true. It is never turned on in this file.
