@@ -3,6 +3,7 @@ package io.github.tejes49.qrivo.spring;
 import io.github.tejes49.qrivo.core.QrOptions;
 import io.github.tejes49.qrivo.core.UpiValidator;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,12 @@ public class QrIvoProperties {
 
     /** REST endpoint settings. */
     private final Web web = new Web();
+
+    /** Payment tracking settings. Needs the qr-ivo-payments dependency. */
+    private final Payments payments = new Payments();
+
+    /** Razorpay settings. Needs the qr-ivo-razorpay dependency. */
+    private final Razorpay razorpay = new Razorpay();
 
     /** Creates properties with default values; Spring Boot fills them from config. */
     public QrIvoProperties() {
@@ -287,6 +294,24 @@ public class QrIvoProperties {
      */
     public Web getWeb() {
         return web;
+    }
+
+    /**
+     * Returns the payment tracking settings.
+     *
+     * @return the payment settings
+     */
+    public Payments getPayments() {
+        return payments;
+    }
+
+    /**
+     * Returns the Razorpay settings.
+     *
+     * @return the Razorpay settings
+     */
+    public Razorpay getRazorpay() {
+        return razorpay;
     }
 
     /**
@@ -870,6 +895,296 @@ public class QrIvoProperties {
          */
         public void setAllowedPayees(List<String> allowedPayees) {
             this.allowedPayees = allowedPayees;
+        }
+    }
+
+    /** Where payment requests are kept ({@code qr-ivo.payments.store}). */
+    public enum StoreType {
+
+        /** In memory: lost on restart, and not shared between servers. Only for tests and demos. */
+        MEMORY,
+
+        /** In the app's database, through its {@code DataSource}. Create the tables first. */
+        JDBC
+    }
+
+    /** Payment tracking settings ({@code qr-ivo.payments.*}). */
+    public static class Payments {
+
+        /** Track payment requests: PaymentService, the payment endpoints and the scheduler. */
+        private boolean enabled;
+
+        /** Where payment requests are kept: memory (tests and demos only) or jdbc. */
+        private StoreType store = StoreType.MEMORY;
+
+        /**
+         * How long a payment request can be paid. With Razorpay it must be longer than
+         * qr-ivo.razorpay.close-by.
+         */
+        private Duration expiry = Duration.ofMinutes(35);
+
+        /** Letters and digits put in front of every payment reference, e.g. BK. */
+        private String referencePrefix = "";
+
+        /**
+         * Run the background jobs: expire overdue requests, call failed listeners again and ask the
+         * gateway about missed webhooks. Turn it off to run them from your own scheduler.
+         */
+        private boolean schedulerEnabled = true;
+
+        /** Creates the settings with their default values. */
+        public Payments() {
+        }
+
+        /**
+         * Returns whether payment tracking is on.
+         *
+         * @return {@code true} if on
+         */
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        /**
+         * Turns payment tracking on or off.
+         *
+         * @param enabled {@code true} to turn it on
+         */
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        /**
+         * Returns where payment requests are kept.
+         *
+         * @return the store type
+         */
+        public StoreType getStore() {
+            return store;
+        }
+
+        /**
+         * Sets where payment requests are kept.
+         *
+         * @param store the store type
+         */
+        public void setStore(StoreType store) {
+            this.store = store;
+        }
+
+        /**
+         * Returns how long a payment request can be paid.
+         *
+         * @return the expiry
+         */
+        public Duration getExpiry() {
+            return expiry;
+        }
+
+        /**
+         * Sets how long a payment request can be paid.
+         *
+         * @param expiry the expiry
+         */
+        public void setExpiry(Duration expiry) {
+            this.expiry = expiry;
+        }
+
+        /**
+         * Returns the reference prefix.
+         *
+         * @return the prefix, possibly empty
+         */
+        public String getReferencePrefix() {
+            return referencePrefix;
+        }
+
+        /**
+         * Sets the reference prefix.
+         *
+         * @param referencePrefix letters and digits, or empty
+         */
+        public void setReferencePrefix(String referencePrefix) {
+            this.referencePrefix = referencePrefix;
+        }
+
+        /**
+         * Returns whether the background jobs run.
+         *
+         * @return {@code true} if they run
+         */
+        public boolean isSchedulerEnabled() {
+            return schedulerEnabled;
+        }
+
+        /**
+         * Turns the background jobs on or off.
+         *
+         * @param schedulerEnabled {@code true} to run them
+         */
+        public void setSchedulerEnabled(boolean schedulerEnabled) {
+            this.schedulerEnabled = schedulerEnabled;
+        }
+    }
+
+    /**
+     * Razorpay settings ({@code qr-ivo.razorpay.*}). Set the three secrets from environment variables
+     * or a secret store, never in a committed file.
+     */
+    public static class Razorpay {
+
+        /** Give every payment request a Razorpay QR code. Needs qr-ivo.payments.enabled=true. */
+        private boolean enabled;
+
+        /** API key ID, e.g. rzp_test_... Set it from an environment variable. */
+        private String keyId;
+
+        /** API key secret. Set it from an environment variable; never commit it. */
+        private String keySecret;
+
+        /**
+         * Webhook secret from Razorpay's dashboard. Not the key secret; test and live mode have
+         * their own. Set it from an environment variable; never commit it.
+         */
+        private String webhookSecret;
+
+        /** How long a Razorpay QR code can be paid, from 3 minutes to 2 hours. */
+        private Duration closeBy = Duration.ofMinutes(30);
+
+        /** How often Razorpay is asked about pending payments, in case a webhook was missed. */
+        private Duration pollInterval = Duration.ofMinutes(2);
+
+        /** Razorpay's API address. Only change it for tests: https, or http on localhost. */
+        private String baseUrl = "https://api.razorpay.com";
+
+        /** Creates the settings with their default values. */
+        public Razorpay() {
+        }
+
+        /**
+         * Returns whether Razorpay is on.
+         *
+         * @return {@code true} if on
+         */
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        /**
+         * Turns Razorpay on or off.
+         *
+         * @param enabled {@code true} to turn it on
+         */
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        /**
+         * Returns the API key ID.
+         *
+         * @return the key ID, or {@code null}
+         */
+        public String getKeyId() {
+            return keyId;
+        }
+
+        /**
+         * Sets the API key ID.
+         *
+         * @param keyId the key ID
+         */
+        public void setKeyId(String keyId) {
+            this.keyId = keyId;
+        }
+
+        /**
+         * Returns the API key secret.
+         *
+         * @return the key secret, or {@code null}
+         */
+        public String getKeySecret() {
+            return keySecret;
+        }
+
+        /**
+         * Sets the API key secret.
+         *
+         * @param keySecret the key secret
+         */
+        public void setKeySecret(String keySecret) {
+            this.keySecret = keySecret;
+        }
+
+        /**
+         * Returns the webhook secret.
+         *
+         * @return the webhook secret, or {@code null}
+         */
+        public String getWebhookSecret() {
+            return webhookSecret;
+        }
+
+        /**
+         * Sets the webhook secret.
+         *
+         * @param webhookSecret the webhook secret
+         */
+        public void setWebhookSecret(String webhookSecret) {
+            this.webhookSecret = webhookSecret;
+        }
+
+        /**
+         * Returns how long a Razorpay QR code can be paid.
+         *
+         * @return the close-by time
+         */
+        public Duration getCloseBy() {
+            return closeBy;
+        }
+
+        /**
+         * Sets how long a Razorpay QR code can be paid.
+         *
+         * @param closeBy from 3 minutes to 2 hours
+         */
+        public void setCloseBy(Duration closeBy) {
+            this.closeBy = closeBy;
+        }
+
+        /**
+         * Returns how often Razorpay is asked about pending payments.
+         *
+         * @return the poll interval
+         */
+        public Duration getPollInterval() {
+            return pollInterval;
+        }
+
+        /**
+         * Sets how often Razorpay is asked about pending payments.
+         *
+         * @param pollInterval the poll interval
+         */
+        public void setPollInterval(Duration pollInterval) {
+            this.pollInterval = pollInterval;
+        }
+
+        /**
+         * Returns Razorpay's API address.
+         *
+         * @return the base URL
+         */
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        /**
+         * Sets Razorpay's API address, e.g. a fake server in tests.
+         *
+         * @param baseUrl an https address, or http on localhost
+         */
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
         }
     }
 }

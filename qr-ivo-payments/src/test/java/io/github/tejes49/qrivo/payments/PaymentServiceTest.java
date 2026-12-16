@@ -681,6 +681,7 @@ class PaymentServiceTest {
             @Override public List<PaymentRequest> findByOrderId(String id) { return store.findByOrderId(id); }
             @Override public List<PaymentRequest> findPendingExpiredBefore(Instant i) { return List.of(); }
             @Override public List<PaymentRequest> findNotificationsDue(Instant i) { return List.of(); }
+            @Override public List<PaymentRequest> findPendingWithGatewayQr() { return List.of(); }
             @Override public boolean transition(String id, PaymentStatus s, long v, PaymentRequest u) { return false; }
         };
         PaymentRequest p = create();

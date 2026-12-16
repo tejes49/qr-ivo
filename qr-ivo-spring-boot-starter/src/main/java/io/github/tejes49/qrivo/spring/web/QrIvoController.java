@@ -9,11 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import org.springframework.http.CacheControl;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -47,7 +44,7 @@ public class QrIvoController {
     /** Longest amount text accepted, so huge inputs are never parsed. */
     static final int MAX_AMOUNT_TEXT_LENGTH = 20;
 
-    private static final MediaType IMAGE_SVG = MediaType.parseMediaType("image/svg+xml");
+    private static final MediaType IMAGE_SVG = WebSupport.IMAGE_SVG;
 
     private final QrIvo qrIvo;
     private final int maxSize;
@@ -193,16 +190,7 @@ public class QrIvoController {
     }
 
     private static ResponseEntity<byte[]> error(HttpStatus status, String message, List<String> errors) {
-        StringBuilder json = new StringBuilder("{\"error\":").append(Json.quote(message))
-                .append(",\"errors\":[");
-        for (int i = 0; i < errors.size(); i++) {
-            json.append(i > 0 ? "," : "").append(Json.quote(errors.get(i)));
-        }
-        json.append("]}");
-        return ResponseEntity.status(status)
-                .headers(commonHeaders())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(json.toString().getBytes(StandardCharsets.UTF_8));
+        return WebSupport.error(status, message, errors);
     }
 
     // ---------- payee ----------
@@ -239,41 +227,11 @@ public class QrIvoController {
     // ---------- parsing ----------
 
     private static boolean parseSvg(String format, List<String> errors) {
-        if (isBlank(format)) {
-            return false;
-        }
-        switch (format.trim().toLowerCase(Locale.ROOT)) {
-            case "png":
-                return false;
-            case "svg":
-                return true;
-            default:
-                errors.add("Invalid format '" + shorten(format) + "': expected png or svg");
-                return false;
-        }
+        return WebSupport.parseSvg(format, errors);
     }
 
     private QrOptions parseOptions(String size, List<String> errors) {
-        if (isBlank(size)) {
-            return qrIvo.qrOptions();
-        }
-        int value;
-        try {
-            value = Integer.parseInt(size.trim());
-        } catch (NumberFormatException e) {
-            errors.add("Invalid size '" + shorten(size) + "': expected a whole number of pixels, e.g. 300");
-            return qrIvo.qrOptions();
-        }
-        if (value > maxSize) {
-            errors.add("Size " + value + " is too large; max is " + maxSize);
-            return qrIvo.qrOptions();
-        }
-        try {
-            return qrIvo.qrOptions().withSize(value);
-        } catch (QrIvoException e) {
-            errors.addAll(e.getErrors());
-            return qrIvo.qrOptions();
-        }
+        return WebSupport.parseOptions(qrIvo.qrOptions(), maxSize, size, errors);
     }
 
     /** The UPI ID is never taken from the request: {@link QrIvo#payment()} fills it in. */
@@ -309,23 +267,15 @@ public class QrIvoController {
     // ---------- helpers ----------
 
     private static ResponseEntity<byte[]> ok(MediaType type, byte[] body) {
-        return ResponseEntity.ok().headers(commonHeaders()).contentType(type).body(body);
-    }
-
-    private static HttpHeaders commonHeaders() {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setCacheControl(CacheControl.noStore()); // every payment QR is different
-        headers.set("X-Content-Type-Options", "nosniff");
-        return headers;
+        return WebSupport.ok(type, body);
     }
 
     private static boolean isBlank(String s) {
-        return s == null || s.isBlank();
+        return WebSupport.isBlank(s);
     }
 
-    /** Keeps echoed user input short in error messages. */
     private static String shorten(String s) {
-        return s.length() <= 20 ? s : s.substring(0, 20) + "...";
+        return WebSupport.shorten(s);
     }
 
     /** Minimal JSON string encoding, so the starter needs no JSON library. */

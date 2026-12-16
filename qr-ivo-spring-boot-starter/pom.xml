@@ -45,6 +45,19 @@
             <artifactId>jakarta.servlet-api</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- Optional: an app that only makes QR codes needs neither. Add them to your own POM to use
+             qr-ivo.payments.* and qr-ivo.razorpay.*. The JDBC store uses plain JDBC (javax.sql), so
+             there is no spring-jdbc dependency at all. -->
+        <dependency>
+            <groupId>io.github.tejes49</groupId>
+            <artifactId>qr-ivo-payments</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>io.github.tejes49</groupId>
+            <artifactId>qr-ivo-razorpay</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <!-- Test -->
         <dependency>
@@ -55,6 +68,23 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- DataSource auto-configuration and transactions in the JDBC tests -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Fake Razorpay: no real network calls in tests -->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- Decode QR images in the scan-back test -->

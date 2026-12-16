@@ -86,6 +86,21 @@ class InMemoryPaymentStoreTest {
     }
 
     @Test
+    void findsPendingRequestsWithAGatewayQr() {
+        PaymentRequest without = pending("id1", "ORD1", "REF1");
+        PaymentRequest with = pending("id2", "ORD2", "REF2");
+        store.save(without);
+        store.save(with);
+        assertThat(store.findPendingWithGatewayQr()).isEmpty();
+        PaymentRequest attached = with.withGatewayQr(
+                new GatewayQr("qr_1", "upi://pay?pa=a@b", null, T0.plusSeconds(30)));
+        store.transition("id2", PENDING, 0, attached);
+        assertThat(store.findPendingWithGatewayQr()).containsExactly(attached);
+        store.transition("id2", PENDING, 1, attached.cancelled());
+        assertThat(store.findPendingWithGatewayQr()).isEmpty();
+    }
+
+    @Test
     void transitionRejectsForbiddenMoves() {
         PaymentRequest request = pending("id1", "ORD1", "REF1");
         store.save(request);

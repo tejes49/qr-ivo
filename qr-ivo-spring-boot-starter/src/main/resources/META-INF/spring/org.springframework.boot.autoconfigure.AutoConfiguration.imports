@@ -1,2 +1,4 @@
 io.github.tejes49.qrivo.spring.QrIvoAutoConfiguration
 io.github.tejes49.qrivo.spring.QrIvoWebAutoConfiguration
+io.github.tejes49.qrivo.spring.payments.QrIvoPaymentsAutoConfiguration
+io.github.tejes49.qrivo.spring.payments.QrIvoPaymentsWebAutoConfiguration

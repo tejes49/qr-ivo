@@ -64,6 +64,14 @@ public interface PaymentStore {
     List<PaymentRequest> findNotificationsDue(Instant instant);
 
     /**
+     * Finds the {@code PENDING} requests that have a gateway QR code, so the gateway can be asked
+     * whether they were paid in case a webhook was missed.
+     *
+     * @return the requests, in any order
+     */
+    List<PaymentRequest> findPendingWithGatewayQr();
+
+    /**
      * Replaces a request, but only if nobody changed it in the meantime (compare-and-set). In SQL:
      * {@code UPDATE ... WHERE id = ? AND status = ? AND version = ?}, and {@code true} if one row
      * changed.

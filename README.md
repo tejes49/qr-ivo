@@ -320,6 +320,15 @@ smaller dots. If phones struggle to scan it, use a larger `size` and test with t
 | `qr-ivo.web.base-path` | `/qr-ivo` | Base path of the endpoints. |
 | `qr-ivo.web.max-size` | `1000` | Largest `size` a request may ask for (100–1000). |
 | `qr-ivo.web.allowed-payees` | every payee | IDs the `payee` parameter may name. Requests without it still use the default payee. From 0.2.0. |
+| `qr-ivo.payments.enabled` | `false` | Track payment requests; needs `qr-ivo-payments`. From 0.3.0; see [Tracking payments](#tracking-payments-in-spring-boot-from-030). |
+| `qr-ivo.payments.store` | `memory` | `memory` (tests and demos only) or `jdbc`. |
+| `qr-ivo.payments.expiry` | `35m` | How long a request can be paid. With Razorpay, longer than `close-by`. |
+| `qr-ivo.payments.reference-prefix` | none | Letters and digits in front of every reference, e.g. `BK`. |
+| `qr-ivo.payments.scheduler-enabled` | `true` | Run the expiry, retry and polling jobs. |
+| `qr-ivo.razorpay.enabled` | `false` | Razorpay QR codes and webhook; needs `qr-ivo-razorpay` and `payments.enabled`. From 0.3.0. |
+| `qr-ivo.razorpay.key-id`, `key-secret`, `webhook-secret` | — | **Required** with Razorpay. Only from environment variables or a secret store. |
+| `qr-ivo.razorpay.close-by` | `30m` | How long a Razorpay QR code can be paid (3 minutes to 2 hours). |
+| `qr-ivo.razorpay.poll-interval` | `2m` | How often Razorpay is asked about pending payments (at least 10 seconds). |
 
 IntelliJ and VS Code auto-complete these in `application.yml`.
 
@@ -448,6 +457,113 @@ RazorpayWebhookHandler.Result result = webhook.handle(rawBody, signatureHeader);
   and live mode have different ones.
 - **If a webhook could have been missed,** `gateway.checkPayments(request)` asks Razorpay.
 
+## Tracking payments in Spring Boot (from 0.3.0)
+
+> Not released yet. Everything in this section is off by default.
+
+The starter can track each order's payment request for you: store it, show its QR code, take Razorpay's
+webhook, expire it, and tell your code through Spring events. Add the modules you need next to the starter;
+an app that only makes QR codes needs neither and is not changed at all.
+
+```xml
+<dependency>
+    <groupId>io.github.tejes49</groupId>
+    <artifactId>qr-ivo-payments</artifactId>
+    <version>0.3.0</version>
+</dependency>
+<dependency>                                <!-- only for Razorpay -->
+    <groupId>io.github.tejes49</groupId>
+    <artifactId>qr-ivo-razorpay</artifactId>
+    <version>0.3.0</version>
+</dependency>
+```
+
+```yaml
+qr-ivo:
+  payee-vpa: shop@okaxis
+  payee-name: BuildKart
+  payments:
+    enabled: true
+    store: jdbc                  # memory (tests and demos only) or jdbc
+    expiry: 35m                  # with Razorpay: longer than razorpay.close-by
+    reference-prefix: BK
+  razorpay:
+    enabled: true
+    key-id: ${RAZORPAY_KEY_ID}               # secrets only from the environment
+    key-secret: ${RAZORPAY_KEY_SECRET}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET}
+    close-by: 30m                # 3 minutes to 2 hours
+    poll-interval: 2m            # in case a webhook is missed
+```
+
+In your own checkout, with the price from **your own database**, never from the browser:
+
+```java
+@Autowired PaymentService payments;
+@Autowired RazorpayGateway razorpay;          // only with Razorpay
+
+PaymentRequest request = payments.create(order.id(), order.total(), "default", "Order " + order.id()).request();
+request = razorpay.createQr(request);          // only with Razorpay
+// In the page: <img src="/qr-ivo/payments/{request.id()}/qr">, and poll /qr-ivo/payments/{request.id()}/status
+```
+
+Then mark the order as paid when qr-ivo says so:
+
+```java
+@EventListener
+void paid(QrIvoPaymentPaidEvent event) {
+    orders.markPaid(event.payment().orderId());   // must be safe to run twice
+}
+```
+
+- **Events come at least once.** `QrIvoPaymentPaidEvent`, `QrIvoPaymentExpiredEvent` and
+  `QrIvoPaymentNeedsReviewEvent` are published after the change is stored. If your listener throws, qr-ivo
+  publishes the event again later (after 1 minute, then 2, 4 … up to 1 hour, 10 times), so make it idempotent:
+  "mark order 123 as paid" is fine, "add 1 to the sales count" is not.
+- **Use a plain `@EventListener`.** Don't use `@TransactionalEventListener` or `@Async` for these events: their
+  failures never reach qr-ivo, so an order update that failed would **not** be tried again.
+- **Keep listeners quick.** They run on the thread that changed the payment, which may be Razorpay's webhook;
+  Razorpay counts an answer after 5 seconds as failed.
+- **Check the status in `onNeedsReview`.** It is usually `NEEDS_REVIEW`, but stays `PAID` after a second payment
+  and `CANCELLED` after a payment for a cancelled request: those usually mean a refund, not an unpaid order.
+
+| Method + path | What |
+|---|---|
+| `GET /qr-ivo/payments/{id}/qr?format=png\|svg&size=` | The request's QR code. `404` if unknown, `410` if it can no longer be paid |
+| `GET /qr-ivo/payments/{id}/status` | `{"status":"PENDING"}`, and nothing else: no amount, payee or order ID |
+| `POST /qr-ivo/webhooks/razorpay` | Razorpay's webhook (only with Razorpay) |
+
+- **No endpoint creates or confirms a payment.** Call `payments.create(...)` from your checkout, and
+  `payments.confirmManually(id, note)` behind your own admin login. `{id}` is the request's random ID, never the
+  order ID or the reference.
+- **With Razorpay, only Razorpay's QR code is shown.** The link from `PaymentService` pays your UPI ID directly,
+  and Razorpay would never hear of it. Without a Razorpay QR yet, `/qr` answers `503` and never falls back to that
+  link; once Razorpay's QR has closed, it answers `410`. If Razorpay sent only an image URL, `/qr` redirects to it.
+- **The webhook** reads the body as raw bytes and checks `X-Razorpay-Signature` before anything parses it. In
+  Razorpay's dashboard, add `https://your-app/qr-ivo/webhooks/razorpay` with the event `qr_code.credited` and the
+  same webhook secret. With Spring Security, allow that path without login and without a CSRF token: the signature
+  is the proof.
+- **After `payments.cancel(id)`, call `razorpay.closeQr(request)`**, so nobody can still pay the old QR code.
+- **Background jobs** run on qr-ivo's own thread, without `@EnableScheduling`: every minute they expire overdue
+  requests and call failed listeners again, and with Razorpay they ask about pending payments every
+  `poll-interval`. Several servers may run them at once. To run them from your own scheduler, set
+  `qr-ivo.payments.scheduler-enabled: false` and call `QrIvoPaymentScheduler.expireAndRedeliver()` and
+  `pollGateway()`.
+- **Bad settings stop the app at startup**, naming the property: a missing secret (never its value), an expiry
+  that isn't longer than `close-by`, or `payments.enabled` without `qr-ivo-payments`.
+
+### The database store
+
+`store: jdbc` keeps requests in two tables in your app's `DataSource`. qr-ivo never creates them itself: copy
+`qr-ivo/schema-postgresql.sql`, `schema-mysql.sql` or `schema-h2.sql` from the starter jar into your Flyway or
+Liquibase migrations. For an in-memory H2 demo, `spring.sql.init.schema-locations: classpath:qr-ivo/schema-h2.sql`
+is enough. The PostgreSQL and MySQL files were tested in H2's PostgreSQL and MySQL modes, not yet on real servers.
+
+- Every store call uses **its own connection and transaction**, committed before any event is published, even
+  inside your own `@Transactional` method. If your transaction rolls back later, the payment change stays.
+- Only one `PENDING` request per order is possible, enforced by a unique index.
+- Times are stored as milliseconds since 1970-01-01 UTC, so no time zone setting can shift them.
+
 ## Important limits
 
 - **qr-ivo does not confirm payments.** A UPI QR code only *asks* the customer's app to pay.
@@ -459,8 +575,8 @@ RazorpayWebhookHandler.Result result = webhook.handle(rawBody, signatureHeader);
   payments to personal UPI IDs. A merchant (business) UPI ID from your bank or a provider avoids this.
 - **Works with any UPI app.** The link follows the standard `upi://pay` format, so GPay, PhonePe,
   Paytm, BHIM and bank apps can all scan it. Per-app deep links are not used.
-- **No money moves through qr-ivo.** No bank or gateway connection, no API keys, no network calls,
-  no database. It works fully offline.
+- **No money moves through qr-ivo.** Without the optional payments and Razorpay modules there is no
+  gateway connection, no API key, no network call and no database: it works fully offline.
 
 ## Try the sample app
 

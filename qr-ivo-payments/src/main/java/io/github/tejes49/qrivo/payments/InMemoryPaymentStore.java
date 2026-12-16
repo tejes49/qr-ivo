@@ -3,6 +3,7 @@ package io.github.tejes49.qrivo.payments;
 import io.github.tejes49.qrivo.core.QrIvoException;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +53,9 @@ public final class InMemoryPaymentStore implements PaymentStore {
 
     @Override
     public List<PaymentRequest> findByOrderId(String orderId) {
-        return all(p -> p.orderId().equals(orderId));
+        return all(p -> p.orderId().equals(orderId)).stream()
+                .sorted(Comparator.comparing(PaymentRequest::createdAt))      // stable: ties keep the save order
+                .toList();
     }
 
     @Override
@@ -65,6 +68,11 @@ public final class InMemoryPaymentStore implements PaymentStore {
         return all(p -> p.pendingNotification() != null
                 && p.pendingNotification().nextAttemptAt() != null
                 && !p.pendingNotification().nextAttemptAt().isAfter(instant));
+    }
+
+    @Override
+    public List<PaymentRequest> findPendingWithGatewayQr() {
+        return all(p -> p.status() == PaymentStatus.PENDING && p.gatewayQr() != null);
     }
 
     private synchronized List<PaymentRequest> all(Predicate<PaymentRequest> filter) {
