@@ -319,8 +319,8 @@ qr-ivo:
 
 **Layer 2: Razorpay test mode** (real API, no money)
 1. Set the test keys (`rzp_test_...`) as environment variables. QR Codes may have to be activated by Razorpay support first, and so may the `image_content` field.
-2. Create, fetch and close a QR through the API. Check the fields against what our client expects, above all `image_content`, `close_by` and `notes`.
-3. Try a test payment. Razorpay documents no test route or dashboard button for QR Codes. The closest is the [BharatQR test route](https://razorpay.com/docs/payments/payment-methods/bharatqr/testing): `POST /v1/bharatqr/pay/test` with `reference` (a `qr_...` id), `amount` in paise and `method: upi`. It's documented for BharatQR codes only, so it may not accept ours. Call it by hand with `curl`, never from the library.
+2. Create, fetch and close a QR through the API. Check the fields against what our client expects, above all `image_content`, `close_by` and `notes`. The sample does this: `java -jar qr-ivo-sample-....jar razorpay-check` (README, "Check your Razorpay test keys"). Only the account owner runs it, with their own keys.
+3. Try a test payment. Razorpay documents no test route or dashboard button for QR Codes. The closest is the [BharatQR test route](https://razorpay.com/docs/payments/payment-methods/bharatqr/testing): `POST /v1/bharatqr/pay/test` with `reference` (a `qr_...` id), `amount` in paise and `method: upi`. It's documented for BharatQR codes only, so it may not accept ours. Call it only with the sample's `razorpay-check --try-test-payment`, never from the library. (Docs checked again on 2026-12-16: still no test route for QR Codes.)
    - It works → check that `qr_code.credited` arrives through the tunnel and the order turns `PAID`. Save the body, without personal data, as a test fixture.
    - It doesn't → write that down here and rely on layers 1 and 3.
 

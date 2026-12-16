@@ -639,6 +639,37 @@ The simulator marks orders as paid without money, so it is off by default, needs
 property, and only answers requests from the same computer. The app refuses to start if it is on with a `prod` or
 `production` profile, or with a key that doesn't start with `rzp_test_`. Don't copy it into a real app.
 
+### Check your Razorpay test keys
+
+This checks qr-ivo against Razorpay's real API in test mode. It creates a single-use ₹1 QR code through qr-ivo,
+fetches it, compares the fields, and closes it. No money moves. In Windows PowerShell:
+
+```powershell
+mvn clean package -DskipTests
+$env:RAZORPAY_KEY_ID = Read-Host "Test key ID"
+$env:RAZORPAY_KEY_SECRET = [System.Net.NetworkCredential]::new("", (Read-Host "Test key secret" -AsSecureString)).Password
+java -jar qr-ivo-sample/target/qr-ivo-sample-0.3.0-SNAPSHOT.jar razorpay-check
+Remove-Item Env:RAZORPAY_KEY_ID, Env:RAZORPAY_KEY_SECRET
+```
+
+In bash:
+
+```bash
+mvn clean package -DskipTests
+read -rp "Test key ID: " RAZORPAY_KEY_ID && read -rsp "Test key secret: " RAZORPAY_KEY_SECRET && echo
+export RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET
+java -jar qr-ivo-sample/target/qr-ivo-sample-0.3.0-SNAPSHOT.jar razorpay-check
+unset RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET
+```
+
+- The last line says `RESULT: OK`, or how many lines marked `FAIL` to look at. The keys and your Razorpay UPI ID are
+  never printed. Keys that don't start with `rzp_test_` are refused before anything is sent.
+- Razorpay turns on QR codes on request only. If creating fails although the keys are right, ask their support to
+  activate QR Codes, and `qr_image_content` if qr-ivo should draw the QR code itself.
+- **Test payment:** add `--try-test-payment` after `razorpay-check` to try Razorpay's
+  [BharatQR test route](https://razorpay.com/docs/payments/payment-methods/bharatqr/testing) before closing. Razorpay
+  documents it for BharatQR codes only, so it may refuse this one; that isn't counted as a failure.
+
 ## Upgrading from 0.1.0
 
 Change the version to `0.2.0`. Your configuration and code keep working, and the same input gives exactly the

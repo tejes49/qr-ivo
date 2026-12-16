@@ -23,11 +23,15 @@ public class QrIvoSampleApplication {
     }
 
     /**
-     * Starts the demo.
+     * Starts the demo, or with {@code razorpay-check} as the first argument only checks Razorpay's test
+     * API and exits, see {@link RazorpayTestModeCheck}.
      *
      * @param args command-line arguments
      */
     public static void main(String[] args) {
+        if (args.length > 0 && args[0].equals(RazorpayTestModeCheck.COMMAND)) {
+            System.exit(RazorpayTestModeCheck.run(args, System.getenv()));
+        }
         SpringApplication app = new SpringApplication(QrIvoSampleApplication.class);
         app.setAdditionalProfiles(profilesFor(System.getenv()));
         app.run(args);
