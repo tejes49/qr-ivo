@@ -96,7 +96,7 @@ class RepositoryRulesTest {
                 assertThat(optional).as(block).isTrue();
                 checked.add(block);
             }
-            if (block.matches("(?s).*<artifactId>(spring-jdbc|spring-boot-starter-jdbc|h2|wiremock-standalone)</artifactId>.*")) {
+            if (block.matches("(?s).*<artifactId>(spring-jdbc|spring-boot-starter-jdbc|h2|wiremock-standalone|postgresql|mysql-connector-j|testcontainers-[a-z]+)</artifactId>.*")) {
                 assertThat(test).as("only for tests: " + block).isTrue();
             }
         }

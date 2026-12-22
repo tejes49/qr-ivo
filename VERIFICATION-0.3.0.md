@@ -1,7 +1,8 @@
 # Capability verification: qr-ivo 0.3.0-SNAPSHOT
 
-Checked on 2026-12-22 at commit `dea25b4`, on Windows 11 with Java 24 and Docker 29.10.1.
-Real Razorpay was not contacted: WireMock stood in for its API.
+First checked on 2026-12-22 at commit `dea25b4`. Real databases and the Spring Boot 4.2 app were added the
+same day, at commit `7d429b0` plus the changes in the commit that adds them. Run on Windows 11 with Java 24
+and Docker 29.10.1. Real Razorpay was never contacted: WireMock stood in for its API.
 
 ## 1. Build
 
@@ -9,9 +10,13 @@ Real Razorpay was not contacted: WireMock stood in for its API.
 |---|---|---|
 | `mvn clean verify` (Spring Boot 3.5.16) | Pass | 846 (272 / 205 / 72 / 259 / 38) |
 | `mvn clean verify -Dspring-boot.version=4.2.0` | Pass | 846 (272 / 205 / 72 / 259 / 38) |
+| `mvn clean verify -Pdb-it` (Spring Boot 3.5.16) | Pass | 846 + 37 on real databases (section 3) |
+| `mvn clean verify -Pdb-it -Dspring-boot.version=4.2.0` | Pass | 846 + 37 on real databases (section 3) |
 | `mvn clean install -DskipTests` | Pass | — |
 
-## 2. As a user would use it
+The plain builds don't run the real-database tests: only `-Pdb-it` does, and it needs Docker.
+
+## 2. As a user would use it, on Spring Boot 3.5.16
 
 A new Spring Boot 3.5.16 app, in a temporary folder outside the repo, used the `0.3.0-SNAPSHOT` artifacts from
 the local Maven repository. Its dependencies: `qr-ivo-spring-boot-starter`, `qr-ivo-payments`,
@@ -44,11 +49,28 @@ were deleted afterwards.
 | h | Expiry not longer than close-by | `expiry=30m`, `close-by=30m` | Pass: exit 1, `qr-ivo.payments.expiry (PT30M) must be longer than qr-ivo.razorpay.close-by (PT30M) …` |
 | h | No secrets printed | The three runs above used distinctive fake secrets; their whole output was searched | Pass: never printed |
 
-## 3. Real PostgreSQL
+## 3. Real databases
 
 | Capability | How tested | Result |
 |---|---|---|
-| Payments flow c, d, e, f on PostgreSQL | The same checks as on H2, on `postgres:17-alpine` through Testcontainers 2.0.5, tables from the starter's `qr-ivo/schema-postgresql.sql` | Pass |
+| Payments flow c, d, e, f on PostgreSQL | The checks from section 2 on `postgres:17-alpine` through Testcontainers 2.0.5, tables from the starter's `qr-ivo/schema-postgresql.sql` | Pass |
+| `JdbcPaymentStore` contract on PostgreSQL | `JdbcPaymentStoreRealDatabaseIT` (`-Pdb-it`): the 17 tests of `PaymentStoreContract`, including concurrent compare-and-set, plus a server check, on `postgres:17-alpine`. Each test gets a new database with `schema-postgresql.sql` | Pass: 18 tests, on Boot 3.5.16 and 4.2.0 |
+| `JdbcPaymentStore` contract on MySQL | Same on `mysql:8.4` with `schema-mysql.sql`, plus a check that references are case-sensitive and notes keep Tamil, Hindi and emoji (`utf8mb4_bin`) | Pass: 19 tests, on Boot 3.5.16 and 4.2.0 |
+
+## 4. As a user would use it, on Spring Boot 4.2.0
+
+A second new app, with the `spring-boot-starter-parent` 4.2.0 and `spring-boot-starter-webmvc`. It used the
+installed qr-ivo jars, built against Boot 3.5 as they will be published. The checks are the same as in
+section 2, and each start first confirmed that Boot 4.2.0 was running.
+
+| # | Capability | How tested | Result |
+|---|---|---|---|
+| a | 0.1.0-style config | Same 4 inputs, compared with the published 0.2.0 core | Pass: identical links, PNG bytes and SVG |
+| b | Two payees, blank/unknown payee, `?pa=scammer`, bad amounts and sizes | Same as section 2 | Pass |
+| c | Create → `PENDING` → signed webhook → `PAID` with one event; same webhook again; wrong signature; wrong amount; restart; expiry job | Same as section 2, on an H2 file database **and** on `postgres:17-alpine` | Pass on both |
+| g | Direct links on without Razorpay, off with it | Same as section 2 | Pass |
+
+The app and its checks were deleted afterwards.
 
 ## Not verified yet
 
@@ -58,7 +80,6 @@ were deleted afterwards.
 | A real `qr_code.credited` webhook from Razorpay, with its real body and signature | Razorpay test or live mode, a tunnel (zrok) and the webhook set up in the dashboard |
 | A real ₹1 payment marking an order `PAID`, and the polling fallback when the webhook is missed | Live mode, with QR Codes activated by Razorpay (Phase 16, layer 3) |
 | Statement reconciliation on a real bank export | An anonymised real bank statement |
-| The `schema-mysql.sql` file and the JDBC store on a real MySQL | A MySQL run (only H2's MySQL mode has been tried) |
-| `PaymentStoreContract` on PostgreSQL | Phase 17 asks for it. Section 3 ran the app-level flow on PostgreSQL, not the starter's contract tests |
+| `-Pdb-it` skipping its tests when Docker isn't running | A machine without Docker. It wasn't simulated: Testcontainers found Docker Desktop even with `DOCKER_HOST` pointing elsewhere, and stopping Docker would have stopped other containers. The skip is one `assumeTrue(isDockerAvailable())` before any container starts |
 | The scheduler's own timing (every minute) | The checks ran the jobs by hand; only the starter's tests cover the timing |
-| Spring Boot 4.2 in a separate app | The user-style app used Boot 3.5.16; Boot 4.2.0 is covered by the repo's own tests only |
+| MySQL in a running app | The store passed its contract on MySQL 8.4, but the app-level flow (sections 2 and 4) ran on H2 and PostgreSQL only |

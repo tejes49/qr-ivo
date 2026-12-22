@@ -564,7 +564,8 @@ void paid(QrIvoPaymentPaidEvent event) {
 `store: jdbc` keeps requests in two tables in your app's `DataSource`. qr-ivo never creates them itself: copy
 `qr-ivo/schema-postgresql.sql`, `schema-mysql.sql` or `schema-h2.sql` from the starter jar into your Flyway or
 Liquibase migrations. For an in-memory H2 demo, `spring.sql.init.schema-locations: classpath:qr-ivo/schema-h2.sql`
-is enough. The PostgreSQL and MySQL files were tested in H2's PostgreSQL and MySQL modes, not yet on real servers.
+is enough. The PostgreSQL and MySQL files are tested on real PostgreSQL 17 and MySQL 8.4 servers
+(`mvn verify -Pdb-it`, with Docker).
 
 - Every store call uses **its own connection and transaction**, committed before any event is published, even
   inside your own `@Transactional` method. If your transaction rolls back later, the payment change stays.
