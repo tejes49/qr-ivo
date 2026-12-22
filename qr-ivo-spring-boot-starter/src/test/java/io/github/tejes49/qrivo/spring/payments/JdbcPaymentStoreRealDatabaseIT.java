@@ -25,8 +25,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The JDBC store against the shared contract, on real PostgreSQL and MySQL servers, with the schema files
- * that the starter ships. Runs only with {@code mvn verify -Pdb-it}, and is skipped if Docker isn't running.
- * Each test gets a new, empty database in the same server.
+ * that the starter ships. Runs only with {@code mvn verify -Pdb-it}, and is skipped if Docker isn't running,
+ * unless the environment variable {@code QRIVO_REQUIRE_DOCKER=true} says Docker must be there: then it fails,
+ * so a broken CI runner can't skip the database tests without anyone noticing. Each test gets a new, empty
+ * database in the same server.
  */
 class JdbcPaymentStoreRealDatabaseIT {
 
@@ -37,9 +39,16 @@ class JdbcPaymentStoreRealDatabaseIT {
     private static MySQLContainer mysql;
     private static final AtomicInteger DATABASES = new AtomicInteger();
 
+    /** Set in CI, where Docker must be available. */
+    static final String REQUIRE_DOCKER = "QRIVO_REQUIRE_DOCKER";
+
     @BeforeAll
     static void startServers() {
-        assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is not running");
+        boolean docker = DockerClientFactory.instance().isDockerAvailable();
+        if (Boolean.parseBoolean(System.getenv(REQUIRE_DOCKER))) {
+            assertThat(docker).as("Docker is not available, but " + REQUIRE_DOCKER + "=true").isTrue();
+        }
+        assumeTrue(docker, "Docker is not running");
         postgres = new PostgreSQLContainer(POSTGRES_IMAGE);
         mysql = new MySQLContainer(MYSQL_IMAGE).withUsername("root").withPassword("test");
         postgres.start();

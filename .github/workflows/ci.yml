@@ -38,3 +38,26 @@ jobs:
 
       - name: Build and test
         run: mvn -B -ntp verify ${{ matrix.boot-arg }}
+
+  # The JDBC store's contract tests on real PostgreSQL and MySQL servers (Testcontainers).
+  database:
+    name: Real PostgreSQL / MySQL (Java 17 / Spring Boot 3.5 (pom))
+    runs-on: ubuntu-latest
+    env:
+      # Fail instead of skipping the database tests if Docker is missing on the runner.
+      QRIVO_REQUIRE_DOCKER: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Check that Docker is available
+        run: docker info --format 'Docker {{.ServerVersion}}'
+
+      - name: Build and test with real databases
+        run: mvn -B -ntp verify -Pdb-it
